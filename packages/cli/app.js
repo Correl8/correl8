@@ -1,12 +1,13 @@
-var correl8 = require("correl8");
-var fs = require('fs');
-var lockFile = require('lockfile');
-var nopt = require('nopt');
-var noptUsage = require("nopt-usage");
-var path = require('path');
-var prompt = require('prompt');
+const correl8 = require("correl8"),
+  config = require('./config.js'),
+  fs = require('fs'),
+  lockFile = require('lockfile'),
+  nopt = require('nopt'),
+  noptUsage = require("nopt-usage"),
+  path = require('path'),
+  prompt = require('prompt');
 
-var knownOpts = {
+const knownOpts = {
   'adapter': [String],
   'settings': Boolean,
   'help': Boolean,
@@ -40,8 +41,13 @@ if (!options['adapter']) {
 var firstDate = options['from'] || null;
 var lastDate = options['to'] || null;
 var adapter = require(options['adapter']);
-var c8 = correl8(adapter.sensorName);
 var types = adapter.types;
+var c8array = [];
+
+for (let i=0; i<types.length; i++) {
+  c8array[i] = new correl8(types[i].name, config.basename, config.elasticOpts);
+}
+var c8 = c8array[0]; // use the first type for config etc.
 
 var lock = '/tmp/correl8-adapter-lock-' + adapter.sensorName; // make configurable?
 lockFile.lock(lock, {}, function(er) {
@@ -77,9 +83,7 @@ lockFile.lock(lock, {}, function(er) {
     });
   }
   else if (options['clear']) {
-    var c8array = [];
     for (let i=0; i<types.length; i++) {
-      c8array[i] = new correl8(type);
       c8array[i].type(types[i].name).clear().then(function(res) {
         console.log('Index for type ' + types[i].name + ' cleared.');
       }).catch(function(error) {
@@ -88,13 +92,9 @@ lockFile.lock(lock, {}, function(er) {
     }
   }
   else if (options['initialize']) {
-    var c8array = [];
     for (let i=0; i<types.length; i++) {
       let type = types[i].name;
       let fields = types[i].fields;
-      // console.log('Initializing ' + type + ' with ' + JSON.stringify(fields));
-      // new c8 instance for each type for parallel async execution
-      c8array[i] = new correl8(type);
       c8array[i].init(fields).then(function(res) {
         console.log('Index ' + type + ' initialized.');
       }).then(function(res) {
@@ -106,7 +106,7 @@ lockFile.lock(lock, {}, function(er) {
   }
   else {
     // at least the first datatype is initialized
-    c8.type(adapter.types[0].name).isInitialized().then(function(result) {
+    c8.isInitialized().then(function(result) {
       var initStatus = result;
       if (!result) {
         var msg = 'Initialize first! Run\n node ' + process.argv[1] +
@@ -118,7 +118,6 @@ lockFile.lock(lock, {}, function(er) {
         process.exit();
       }
       return c8.config().then(function(res) {
-        // console.log(res);
         var conf = c8.trimResults(res);
         var opts = {firstDate: firstDate, lastDate: lastDate};
         if (conf) {
