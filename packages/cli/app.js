@@ -50,100 +50,87 @@ for (let i=0; i<types.length; i++) {
 var c8 = c8array[0]; // use the first type for config etc.
 
 var lock = '/tmp/correl8-adapter-lock-' + adapter.sensorName; // make configurable?
-lockFile.lock(lock, {}, function(er) {
+
+lockFile.lock(lock, {}, async (er) => {
   if (er) {
     console.error('Lockfile ' + lock + ' exists!');
-      process.exit();
+    process.exit();
   }
   if (options['help']) {
     console.log('Usage: ');
     console.log(noptUsage(knownOpts, shortHands, description));
   }
   else if (options['settings']) {
-    c8.config().then(function(res) {
-      var conf = c8.trimResults(res);
-      for (prop in adapter.promptProps.properties) {
-        if (conf[prop]) {
-          adapter.promptProps.properties[prop].default = conf[prop];
-        }
+    const res = await c8.config();
+    const conf = c8.trimResults(res);
+    for (prop in adapter.promptProps.properties) {
+      if (conf[prop]) {
+        adapter.promptProps.properties[prop].default = conf[prop];
       }
-      prompt.start();
-      prompt.message = '';
-      prompt.get(adapter.promptProps, function (err, result) {
-        if (err) {
-          console.trace(err);
-        }
-        else {
-          // console.log(c8.config);
-          adapter.storeConfig(c8, result);
-        }
-      });
-    }).catch(function(error) {
-      console.trace(error);
+    }
+    prompt.start();
+    prompt.message = '';
+    prompt.get(adapter.promptProps, (err, result) => {
+      if (err) {
+        console.trace(err);
+      }
+      else {
+        // console.log(c8.config);
+        adapter.storeConfig(c8, result);
+      }
     });
   }
   else if (options['clear']) {
     for (let i=0; i<types.length; i++) {
-      c8array[i].type(types[i].name).clear().then(function(res) {
-        console.log('Index for type ' + types[i].name + ' cleared.');
-      }).catch(function(error) {
-        console.trace(error);
-      });
+      const res = await c8array[i].type(types[i].name).clear();
+      console.log('Index for type ' + types[i].name + ' cleared.');
     }
   }
   else if (options['initialize']) {
     for (let i=0; i<types.length; i++) {
       let type = types[i].name;
       let fields = types[i].fields;
-      c8array[i].init(fields).then(function(res) {
-        console.log('Index ' + type + ' initialized.');
-      }).then(function(res) {
-        // c8array[i].release();
-      }).catch(function(error) {
-        console.trace(error);
-      });
+      const res = await c8array[i].init(fields);
+      console.log('Index ' + type + ' initialized.');
     }
   }
   else {
     // at least the first datatype is initialized
-    c8.isInitialized().then(function(result) {
-      var initStatus = result;
-      if (!result) {
-        var msg = 'Initialize first! Run\n node ' + process.argv[1] +
+    const result = await c8.isInitialized();
+    if (!result) {
+      var msg = 'Initialize first! Run\n node ' + process.argv[1] +
           ' --adapter ' + options['adapter'] + ' --initialize'
-        console.log(msg);
-        // console.log('Usage: ');
-        // console.log(noptUsage(knownOpts, shortHands, description));
-        c8.release();
-        process.exit();
+      console.log(msg);
+      // console.log('Usage: ');
+      // console.log(noptUsage(knownOpts, shortHands, description));
+      c8.release();
+      process.exit();
+    }
+    const res = await c8.config();
+    var conf = c8.trimResults(res);
+    var opts = {firstDate: firstDate, lastDate: lastDate};
+    if (conf) {
+      try {
+        const message = await adapter.importData(c8, conf, opts);
+        console.log('Import succesful: ' + message);
       }
-      return c8.config().then(function(res) {
-        var conf = c8.trimResults(res);
-        var opts = {firstDate: firstDate, lastDate: lastDate};
-        if (conf) {
-          adapter.importData(c8, conf, opts).then(function(message) {
-            console.log('Import succesful: ' + message);
-          }).catch(function(error) {
-            console.trace(error);
-          });
-        }
-        else {
-          var msg = 'Configure first! Run\n node ' + process.argv[1] +
-            ' --adapter ' + options['adapter'] + ' --settings';
-          console.log(msg);
-          // console.log('Usage: ');
-          // console.log(noptUsage(knownOpts, shortHands, description));
-          return c8.release();
-        }
-      });
-    }).catch(function(error) {
-      console.trace(error);
-      return c8.release();
-    });
+      catch (error) {
+        console.error(error);
+      }
+      c8.release();
+    }
+    else {
+      var msg = 'Configure first! Run\n node ' + process.argv[1] +
+          ' --adapter ' + options['adapter'] + ' --settings';
+      console.log(msg);
+      // console.log('Usage: ');
+      // console.log(noptUsage(knownOpts, shortHands, description));
+      c8.release();
+    }
   }
-  lockFile.unlock(lock, function (er) {
+  lockFile.unlock(lock, (er) => {
     if (er) {
-      console.error('Cannot release lockfile ' + lock + '!');
+        console.error('Cannot release lockfile ' + lock + '!');
     }
   })
 });
