@@ -326,8 +326,7 @@ adapter.importData = (c8, conf, opts) => {
         // console.log(bulk);
         // console.log(costBulk, null, 2);
         if (bulk.length > 0) {
-          const response = await c8.type(adapter.types[0].name).bulk(bulk);
-          let result = c8.trimBulkResults(response);
+          const result = await c8.type(adapter.types[0].name).bulk(bulk);
           if (result.errors) {
             const messages = [];
             for (var i=0; i<result.items.length; i++) {
@@ -343,8 +342,7 @@ adapter.importData = (c8, conf, opts) => {
           fulfill('No data available');
         }
         if (costBulk.length > 0) {
-          const response = await c8.type(adapter.types[1].name).bulk(costBulk);
-          let result = c8.trimBulkResults(response);
+          const result = await c8.type(adapter.types[1].name).bulk(costBulk);
           if (result.errors) {
             const messages = [];
             for (var i=0; i<result.items.length; i++) {
