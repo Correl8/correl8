@@ -249,7 +249,7 @@ adapter.importData = (c8, conf, opts) => {
       }
       try {
         const resp = await c8.msearch(params);
-        let response = c8.trimBulkResults(resp);
+        const response = c8.trimBulkResults(resp);
         if (!response || !response.responses) {
           console.log(response);
           return;
@@ -367,8 +367,7 @@ adapter.importData = (c8, conf, opts) => {
             }
             // console.log(bulk);
             if (bulk.length > 0) {
-              const response = await c8.bulk(bulk);
-              let result = c8.trimBulkResults(response);
+              const result = await c8.bulk(bulk);
               if (result.errors) {
                 const messages = [];
                 for (var i=0; i<result.items.length; i++) {
