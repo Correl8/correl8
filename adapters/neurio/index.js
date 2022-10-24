@@ -425,8 +425,7 @@ getAppliancePage = async (c8, client, locId, firstDate, lastDate, minPower, perP
       bulk.push(data);
     }
     if (bulk.length > 0) {
-      const response = await c8.type(applianceType).bulk(bulk)
-      const result = c8.trimBulkResults(response);
+      const result = await c8.type(applianceType).bulk(bulk)
       if (result.errors) {
         const messages = [];
         for (var i=0; i<result.items.length; i++) {
@@ -534,8 +533,7 @@ getSamplesHistoryPage = async (c8, client, sensorId, start, end, granularity, fr
     }
     // console.log(cumulative);
     if (bulk.length > 0) {
-      const response = await c8.type(sampleType).bulk(bulk)
-      const result = c8.trimBulkResults(response);
+      const result = await c8.type(sampleType).bulk(bulk)
       if (result.errors) {
         const messages = [];
         for (var i=0; i<result.items.length; i++) {
@@ -634,8 +632,7 @@ getEnergyStats = async (c8, client, sensorId, start, end, granularity, frequency
     }
     if (bulk.length > 0) {
       // console.log(JSON.stringify(bulk, null, 1));
-      const response = await c8.type(energyType).bulk(bulk)
-      const result = c8.trimBulkResults(response);
+      const result = await c8.type(energyType).bulk(bulk)
       if (result.errors) {
         const messages = [];
         for (var i=0; i<result.items.length; i++) {
