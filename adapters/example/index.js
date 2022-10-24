@@ -56,7 +56,7 @@ adapter.importData = async (c8, conf, opts) => {
       console.log('Setting first time to ' + firstDate);
     }
     else {
-      response = await c8.search({
+      const response = await c8.search({
         _source: ['@timestamp'],
         size: 1,
         sort: [{'@timestamp': 'desc'}],
@@ -109,8 +109,7 @@ adapter.importData = async (c8, conf, opts) => {
         bulk.push(values)
       }
       if (bulk.length > 0) {
-        const res = await c8.bulk(bulk)
-        let result = c8.trimResults(res)
+        const result = await c8.bulk(bulk)
         if (result.errors) {
           var messages = [];
           for (var i=0; i<result.items.length; i++) {
