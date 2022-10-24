@@ -101,18 +101,17 @@ adapter.importData = async (c8, conf, opts) => {
       }
       if (bulk.length > 0) {
         const res = await c8.bulk(bulk)
-        let result = c8.trimResults(res)
-        if (result.errors) {
+        if (res.errors) {
           var messages = [];
-          for (var i=0; i<result.items.length; i++) {
-            if (result.items[i].index.error) {
-              messages.push(i + ': ' + result.items[i].index.error.reason)
+          for (var i=0; i<res.items.length; i++) {
+            if (res.items[i].index.error) {
+              messages.push(i + ': ' + res.items[i].index.error.reason)
             }
           }
           throw new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n '))
           return
         }
-        return 'Indexed ' + result.items.length + ' documents in ' + result.took + ' ms.'
+        return 'Indexed ' + res.items.length + ' documents in ' + res.took + ' ms.'
       }
       else {
         throw new Error('Got data but could not parse indexable items!')
