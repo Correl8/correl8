@@ -112,11 +112,8 @@ adapter.importData = async (c8, conf, opts) => {
       // lastDate = firstDate.add(1, 'day')
     }
     // don't specify "to" param, it'll just strip out stuff we want to index
-    var params = {area: conf.area, currency: conf.currency, from: firstDate.format()}
+    const params = {area: conf.area, currency: conf.currency, from: firstDate.format()}
     // console.log(params)
-    if (firstDate) {
-      params.from = firstDate
-    }
     const { nordpool } = await import('nordpool')
     const prices = new nordpool.Prices()
     const data = await prices.hourly(params)
@@ -136,8 +133,7 @@ adapter.importData = async (c8, conf, opts) => {
       }
       // console.log(JSON.stringify(bulk, null, 1))
       if (bulk.length > 0) {
-        const res = await c8.bulk(bulk)
-        let result = c8.trimResults(res)
+        const result = await c8.bulk(bulk)
         if (result.errors) {
           var messages = []
           for (var i=0; i<result.items.length; i++) {
