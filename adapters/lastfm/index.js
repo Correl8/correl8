@@ -81,13 +81,13 @@ adapter.importData = function(c8, conf, opts) {
       var params = {
         limit: 200,
         user: conf.username,
-        from: firstDate.getTime()/1000,
-        to: lastDate.getTime()/1000,
+        from: parseInt(firstDate.getTime()/1000),
+        to: parseInt(lastDate.getTime()/1000),
         extended: true,
         page: 1
       };
       // console.log(JSON.stringify(params));
-	getRecent(c8, lfm, params).then(function(message) {
+      getRecent(c8, lfm, params).then(function(message) {
           fulfill(message);
 	}).catch(function(error) {
           reject(error);
@@ -122,8 +122,7 @@ function getRecent(c8, lfm, params) {
       }
       // console.log(JSON.stringify(bulk, null, 2));
       if (bulk.length > 0) {
-        c8.bulk(bulk).then(function(response) {
-          let result = c8.trimBulkResults(response);
+        c8.bulk(bulk).then(function(result) {
           if (result.errors) {
             var messages = [];
             for (var i=0; i<result.items.length; i++) {
