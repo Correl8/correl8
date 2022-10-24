@@ -340,8 +340,7 @@ adapter.importData = (c8, conf, opts) => {
         }
         // console.log(JSON.stringify(bulk, null, 2));
         if (bulk.length > 0) {
-          let response = await c8.bulk(bulk);
-          let result = c8.trimBulkResults(response);
+          let result = await c8.bulk(bulk);
           if (result.errors) {
             let messages = [];
             for (var k=0; k<result.items.length; k++) {

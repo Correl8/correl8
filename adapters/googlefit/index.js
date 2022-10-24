@@ -287,8 +287,8 @@ importDatasets = async (c8, conf, opts) => {
     firstDate = opts.firstDate;
     console.log('Setting first time to ' + firstDate);
   }
-  else if (response && response.body && response.body.hits && response.body.hits.hits && response.body.hits.hits[0] && response.body.hits.hits[0]._source && response.body.hits.hits[0]._source['@timestamp']) {
-    let d = new Date(response.body.hits.hits[0]._source['@timestamp']);
+  else if (response && response.hits && response.hits.hits && response.hits.hits[0] && response.hits.hits[0]._source && response.hits.hits[0]._source['@timestamp']) {
+    let d = new Date(response.hits.hits[0]._source['@timestamp']);
     // firstDate = new Date(d.getTime() + 1);
     firstDate = d;
     console.log('Setting first time to ' + firstDate);
@@ -319,13 +319,38 @@ importDatasets = async (c8, conf, opts) => {
       dataSourceId: ds.dataStreamId,
       datasetId: datasetId
     }
+    
+    const providerAttrs = [];
+    if (device) {
+      if (device.manufacturer) {
+        providerAttrs.push(device.manufacturer);
+      }
+      if (device.model) {
+        providerAttrs.push(device.model);
+      }
+      if (device.version) {
+        providerAttrs.push(device.version);
+      }
+    }
+    if (app) {
+      if (app.packageName) {
+        providerAttrs.push(app.packageName);
+      }
+      else if (app.name) {
+        providerAttrs.push(app.name);
+      }
+      if (app.version) {
+        providerAttrs.push(app.version);
+      }
+    }
+    
     // console.log(params);
     const subresp = await fit.users.dataSources.datasets.get(params);
     // console.log(subresp);
     if (subresp && subresp.data && subresp.data.point && subresp.data.point.length > 0) {
       let points = subresp.data.point;
       // console.log(points);
-      // console.log(points.length + ' points of ' + shortName);
+      console.log(points.length + ' points of ' + providerAttrs.join('.'));
       let bulk = [];
       for (var j=0; j<points.length; j++) {
         let item = points[j];
@@ -368,29 +393,6 @@ importDatasets = async (c8, conf, opts) => {
           "fit": {
           }
         };
-        providerAttrs = [];
-        if (device) {
-          if (device.manufacturer) {
-            providerAttrs.push(device.manufacturer);
-          }
-          if (device.model) {
-            providerAttrs.push(device.model);
-          }
-          if (device.version) {
-            providerAttrs.push(device.version);
-          }
-        }
-        if (app) {
-          if (app.packageName) {
-            providerAttrs.push(app.packageName);
-          }
-          else if (app.name) {
-            providerAttrs.push(app.name);
-          }
-          if (app.version) {
-            providerAttrs.push(app.version);
-          }
-        }
         if (providerAttrs.length) {
           values.event.provider = providerAttrs.join('.');;
         }
@@ -435,8 +437,7 @@ importDatasets = async (c8, conf, opts) => {
       }
       // console.log(JSON.stringify(bulk, null, 2));
       if (bulk.length > 0) {
-        let response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        let result = await c8.bulk(bulk);
         if (result.errors) {
           let messages = [];
           for (var k=0; k<result.items.length; k++) {
@@ -474,8 +475,8 @@ importSessions = async (c8, conf, opts) => {
     firstDate = opts.firstDate;
     console.log('Setting first time to ' + firstDate);
   }
-  else if (response && response.body && response.body.hits && response.body.hits.hits && response.body.hits.hits[0] && response.body.hits.hits[0]._source && response.body.hits.hits[0]._source['@timestamp']) {
-    let d = new Date(response.body.hits.hits[0]._source['@timestamp']);
+  else if (response && response.hits && response.hits.hits && response.hits.hits[0] && response.hits.hits[0]._source && response.hits.hits[0]._source['@timestamp']) {
+    let d = new Date(response.hits.hits[0]._source['@timestamp']);
     // firstDate = new Date(d.getTime() + 1);
     firstDate = d;
     console.log('Setting first time to ' + firstDate);
@@ -504,6 +505,19 @@ importSessions = async (c8, conf, opts) => {
   for (var i=0; i<resp.data.session.length; i++) {
     const session = resp.data.session[i]; 
     const app = Object.assign({}, session.application);
+    providerAttrs = [];
+    if (app) {
+      if (app.packageName) {
+        providerAttrs.push(app.packageName);
+      }
+      else if (app.name) {
+        providerAttrs.push(app.name);
+      }
+      if (app.version) {
+        providerAttrs.push(app.version);
+      }
+    }
+    console.log('Session ' + i + '/' + resp.data.session.length + ': ' + providerAttrs.join('.'))
     delete(session.application);
     // console.log(session);
     // return "In progress...";
@@ -549,18 +563,6 @@ importSessions = async (c8, conf, opts) => {
         application: app,
       }
     };
-    providerAttrs = [];
-    if (app) {
-      if (app.packageName) {
-        providerAttrs.push(app.packageName);
-      }
-      else if (app.name) {
-        providerAttrs.push(app.name);
-      }
-      if (app.version) {
-        providerAttrs.push(app.version);
-      }
-    }
     if (providerAttrs.length) {
       values.event.provider = providerAttrs.join('.');;
     }
@@ -570,8 +572,7 @@ importSessions = async (c8, conf, opts) => {
   // console.log(JSON.stringify(bulk, null, 2));
   // return "in progress...";
   if (bulk.length > 0) {
-    let response = await c8.bulk(bulk);
-    let result = c8.trimBulkResults(response);
+    let result = await c8.bulk(bulk);
     if (result.errors) {
       let messages = [];
       for (var k=0; k<result.items.length; k++) {
