@@ -13,12 +13,41 @@ adapter.types = [
   {
     name: 'googlesheets-electricity-home',
     fields: {
-      "timestamp": "date",
-      "date": "date",
-      "consumptionEnergyDay": "float",
-      "consumptionEnergyNight": "float",
-      "consumptionEnergyTotal": "float",
-      "days": "integer"
+      "@timestamp": "date",
+      "ecs": {
+        "version": 'keyword'
+      },
+      "event": {
+        "created": "date",
+        "dataset": "keyword",
+        "ingested": "date",
+        "kind": "keyword",
+        "module": "keyword",
+        "original": "keyword",
+        "start": "date",
+        "timezone": "keyword",
+      },
+      "date_details": {
+        "year": 'long',
+        "month": {
+          "number": 'long',
+          "name": 'keyword',
+        },
+        "week_number": 'long',
+        "day_of_year": 'long',
+        "day_of_month": 'long',
+        "day_of_week": {
+          "number": 'long',
+          "name": 'keyword',
+        }
+      },
+      "sheet": {
+        "date": "date",
+        "consumptionEnergyDay": "float",
+        "consumptionEnergyNight": "float",
+        "consumptionEnergyTotal": "float",
+        "days": "integer"
+      }
     }
   }
 ];
@@ -144,8 +173,7 @@ adapter.importData = function(c8, conf, opts) {
         }
         // console.log(bulk);
         if (bulk.length > 0) {
-          c8.bulk(bulk).then(function(response) {
-            let result = c8.trimBulkResults(response);
+          c8.bulk(bulk).then(function(result) {
             if (result.errors) {
               var messages = [];
               for (var i=0; i<result.items.length; i++) {
