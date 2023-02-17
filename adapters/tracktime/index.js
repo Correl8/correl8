@@ -198,7 +198,7 @@ adapter.importData = function(c8, conf, opts) {
       size: 1,
       sort: [{'@timestamp': 'desc'}],
     }).then(function(response) {
-      var resp = c8.trimResults(response);
+      const resp = c8.trimResults(response);
       if (opts.firstDate) {
         firstDate = new Date(opts.firstDate);
         console.log('Setting first time to ' + firstDate);
@@ -347,8 +347,7 @@ adapter.importData = function(c8, conf, opts) {
             // console.log(entry['@timestamp']);
           }
           if (bulk.length > 0) {
-            c8.bulk(bulk).then(function(response) {
-              let result = c8.trimBulkResults(response);
+            c8.bulk(bulk).then(function(result) {
               if (result.errors) {
                 var messages = [];
                 for (var i=0; i<result.items.length; i++) {
