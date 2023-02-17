@@ -220,8 +220,7 @@ function importData(c8, conf, firstDate, lastDate) {
             bulk.push(obj[i]);
           }
           if (bulk.length > 0) {
-            c8.bulk(bulk).then(function(response) {
-              let result = c8.trimBulkResults(response);
+            c8.bulk(bulk).then(function(result) {
               if (result.errors) {
                 var messages = [];
                 for (var i=0; i<result.items.length; i++) {
