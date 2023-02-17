@@ -771,12 +771,7 @@ adapter.storeConfig = async function(c8, result) {
 
 adapter.importData = async function(c8, conf, opts) {
   try {
-    let response = await c8.type(sleepSummaryIndex).search({
-      _source: ['@timestamp'],
-      size: 1,
-      sort: [{'@timestamp': 'desc'}],
-    });
-    response = await c8.search({
+    const response = await c8.type(sleepSummaryIndex).search({
       _source: ['@timestamp'],
       size: 1,
       sort: [{'@timestamp': 'desc'}],
@@ -1086,8 +1081,7 @@ async function getSleep(c8, client, start, end) {
     if (bulk.length > 0) {
       // console.log(JSON.stringify(bulk, null, 1));
       try {
-        let response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        let result = await c8.bulk(bulk);
         if (result && result.errors) {
           let messages = [];
           for (var i=0; i<result.items.length; i++) {
@@ -1310,8 +1304,7 @@ async function getActivity(c8, client, start, end) {
       let responses = await Promise.all(bulkResponses);
       let totalDocuments = 0;
       let totalTime = 0;
-      responses.forEach((response) => {
-        let result = c8.trimBulkResults(response);
+      responses.forEach((result) => {
         totalDocuments += result.items.length;
         totalTime += result.took;
       });
@@ -1394,8 +1387,7 @@ async function getReadiness(c8, client, start, end) {
     }
     if (bulk.length > 0) {
       try {
-        let response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        let result = await c8.bulk(bulk);
         return 'Indexed ' + result.items.length + ' readiness documents in ' + result.took + ' ms.';
       }
       catch (error) {
@@ -1464,8 +1456,7 @@ async function getHR(c8, client, start, end) {
       try {
         // console.log(bulk.length);
         // console.log(JSON.stringify(bulk, null, 1));
-        const response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         totalDocuments += result.items.length;
         totalTime += result.took;
       }
@@ -1679,8 +1670,7 @@ async function getSessions(c8, client, start, end) {
       try {
         // console.log(bulk.length);
         // console.log(JSON.stringify(bulk, null, 1));
-        const response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         totalDocuments += result.items.length;
         totalTime += result.took;
       }
@@ -1750,8 +1740,7 @@ async function getTags(c8, client, start, end) {
       try {
         // console.log(bulk.length);
         // console.log(JSON.stringify(bulk, null, 1));
-        const response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         totalDocuments += result.items.length;
         totalTime += result.took;
       }
@@ -1825,8 +1814,7 @@ async function getWorkouts(c8, client, start, end) {
       try {
         // console.log(bulk.length);
         // console.log(JSON.stringify(bulk, null, 1));
-        const response = await c8.bulk(bulk);
-        let result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         totalDocuments += result.items.length;
         totalTime += result.took;
       }
