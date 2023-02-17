@@ -218,8 +218,7 @@ adapter.importData = async (c8, conf, opts) => {
         if (bulk.length > 0) {
           // console.log(bulk);
           // return;
-          const response = await c8.bulk(bulk);
-          const result = c8.trimBulkResults(response);
+          const result = await c8.bulk(bulk);
           if (result.errors) {
             let errors = [];
             for (let x=0; x<result.items.length; x++) {
@@ -257,7 +256,6 @@ adapter.importData = async (c8, conf, opts) => {
   }
   const messages = await Promise.all(promises);
   return messages.join('\n')
-  console.log('End of importdata');
 };
 
 function prepareRow(data, fileName, sessionId) {
