@@ -82,14 +82,13 @@ adapter.importData = function(c8, conf, opts) {
       _source: ['@timestamp'],
       size: 1,
       sort: [{'@timestamp': 'desc'}],
-    }).then(function(response) {
-      let resp = c8.trimResults(response);
+    }).then(function(resp) {
       if (opts.firstDate) {
         firstDate = new Date(opts.firstDate);
         console.log('Setting first time to ' + firstDate);
       }
-      else if (resp && resp['@timestamp']) {
-        let d = new Date(resp['@timestamp']);
+      else if (resp && resp.hits && resp.hits.hits) {
+        let d = new Date(resp.hits.hits[0]._source['@timestamp']);
         firstDate = new Date(d.getTime() + 1);
         console.log('Setting first time to ' + firstDate);
       }
@@ -173,12 +172,11 @@ adapter.importData = function(c8, conf, opts) {
                 }
               }
             });
-            console.log(dString);
+            // console.log(dString);
           }
           if (bulk.length > 0) {
             // console.log(bulk);
-            c8.bulk(bulk).then(function(response) {
-              let result = c8.trimBulkResults(response);
+            c8.bulk(bulk).then(function(result) {
               if (result.errors) {
                 let messages = [];
                 for (var i=0; i<result.items.length; i++) {
