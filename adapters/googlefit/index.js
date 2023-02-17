@@ -283,12 +283,13 @@ importDatasets = async (c8, conf, opts) => {
     size: 1,
     sort: [{'@timestamp': 'desc'}],
   });
+  const resp = c8.trimResults(response);
   if (opts.firstDate) {
     firstDate = opts.firstDate;
     console.log('Setting first time to ' + firstDate);
   }
-  else if (response && response.hits && response.hits.hits && response.hits.hits[0] && response.hits.hits[0]._source && response.hits.hits[0]._source['@timestamp']) {
-    let d = new Date(response.hits.hits[0]._source['@timestamp']);
+  else if (resp && resp["@timestamp"]) {
+    let d = new Date(resp["@timestamp"]);
     // firstDate = new Date(d.getTime() + 1);
     firstDate = d;
     console.log('Setting first time to ' + firstDate);
@@ -303,10 +304,10 @@ importDatasets = async (c8, conf, opts) => {
     console.warn('Max time range ' + MAX_DAYS + ' days, setting end time to ' + lastDate);
   }
   const fit = google.fitness('v1');
-  const resp = await fit.users.dataSources.list({auth: opts.oauth2Client, userId: 'me'});
-  // console.log(resp);
-  for (var i=0; i<resp.data.dataSource.length; i++) {
-    let ds = resp.data.dataSource[i];
+  const fitData = await fit.users.dataSources.list({auth: opts.oauth2Client, userId: 'me'});
+  // console.log(fitData);
+  for (var i=0; i<fitData.data.dataSource.length; i++) {
+    let ds = fitData.data.dataSource[i];
     let device = ds.device;
     let app = ds.application;
     let dqs = ds.dataQualityStandard;
@@ -459,7 +460,7 @@ importDatasets = async (c8, conf, opts) => {
       // console.log('No data between ' + sd.toISOString() + ' and ' + ed.toISOString());
     }
   }
-  return 'Checked ' + resp.data.dataSource.length + ' data sources.'
+  return 'Checked ' + fitData.data.dataSource.length + ' data sources.'
 }
 
 importSessions = async (c8, conf, opts) => {
@@ -471,12 +472,13 @@ importSessions = async (c8, conf, opts) => {
     size: 1,
     sort: [{'@timestamp': 'desc'}],
   });
+  const resp = c8.trimResults(response);
   if (opts.firstDate) {
     firstDate = opts.firstDate;
     console.log('Setting first time to ' + firstDate);
   }
-  else if (response && response.hits && response.hits.hits && response.hits.hits[0] && response.hits.hits[0]._source && response.hits.hits[0]._source['@timestamp']) {
-    let d = new Date(response.hits.hits[0]._source['@timestamp']);
+  else if (resp && resp["@timestamp"]) {
+    let d = new Date(resp["@timestamp"]);
     // firstDate = new Date(d.getTime() + 1);
     firstDate = d;
     console.log('Setting first time to ' + firstDate);
@@ -500,10 +502,10 @@ importSessions = async (c8, conf, opts) => {
   }
   const fit = google.fitness('v1');
   // console.log(sessionOpts);
-  const resp = await fit.users.sessions.list(sessionOpts);
+  const fitData = await fit.users.sessions.list(sessionOpts);
   let bulk = [];
-  for (var i=0; i<resp.data.session.length; i++) {
-    const session = resp.data.session[i]; 
+  for (var i=0; i<fitData.data.session.length; i++) {
+    const session = fitData.data.session[i]; 
     const app = Object.assign({}, session.application);
     providerAttrs = [];
     if (app) {
@@ -517,7 +519,7 @@ importSessions = async (c8, conf, opts) => {
         providerAttrs.push(app.version);
       }
     }
-    console.log('Session ' + i + '/' + resp.data.session.length + ': ' + providerAttrs.join('.'))
+    console.log('Session ' + i + '/' + fitData.data.session.length + ': ' + providerAttrs.join('.'))
     delete(session.application);
     // console.log(session);
     // return "In progress...";
