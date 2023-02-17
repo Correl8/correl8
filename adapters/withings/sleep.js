@@ -444,8 +444,7 @@ function importSleepSummary(c8, conf, firstDate, lastDate) {
       if (bulk.length > 0) {
         // console.log(JSON.stringify(bulk, null, 1));
         // return;
-        const response = await c8.bulk(bulk);
-        const result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         if (result.errors) {
           var messages = [];
           for (var i=0; i<result.items.length; i++) {
@@ -724,8 +723,7 @@ function importSleep(c8, conf, firstDate, lastDate) {
       });
       if (bulk.length > 0) {
         // console.log(JSON.stringify(bulk, null, 1));
-        const response = await c8.bulk(bulk);
-        const result = c8.trimBulkResults(response);
+        const result = await c8.bulk(bulk);
         if (result.errors) {
           var messages = [];
           for (var i=0; i<result.items.length; i++) {
