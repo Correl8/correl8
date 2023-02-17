@@ -57,7 +57,7 @@ adapter.types = [
         }
       },
       "netatmo": {
-        "_id": "keyword",
+        "id": "keyword",
         "module_name": "keyword",
         "station_name": "keyword",
         "date_setup": "date",
@@ -75,8 +75,8 @@ adapter.types = [
         "co2_calibrating": "boolean",
         "data_type": "keyword",
         "place": {
-           "altitude": "long",
-           "city": "keyword",
+          "altitude": "long",
+          "city": "keyword",
           "country": "keyword",
           "timezone": "keyword",
           "location": "geo_point"
@@ -152,12 +152,7 @@ adapter.importData = function(c8, conf, opts) {
         size: 1,
         sort: [{'@timestamp': 'desc'}],
       });
-      console.log('Getting first date...');
-      response = await c8.search({
-        _source: ['@timestamp'],
-        size: 1,
-        sort: [{'@timestamp': 'desc'}],
-      });
+      // console.log('Getting first date...');
       const resp = c8.trimResults(response);
       let firstDate = new Date();
       let lastDate = opts.lastDate || new Date();
@@ -206,14 +201,24 @@ function importData(c8, conf, firstDate, lastDate) {
           all.devices.forEach(device => {
             device.modules.forEach(module => {
               const data = prepareECS(module);
+              if (!data) return
               // console.log(JSON.stringify(data, null, 1));
-              console.log(moment(data.netatmo.dashboard_data.time_utc).format() + ': ' + data.netatmo.dashboard_data.Temperature + ' °C ' + data.netatmo.module_name);
+              let msg = data['@timestamp'] + ' ' + data.netatmo.module_name;
+              if (data.netatmo.dashboard_data && data.netatmo.dashboard_data.Temperature) {
+                msg += ': ' + data.netatmo.dashboard_data.Temperature + ' °C ';
+              }
+              console.log(msg);
               c8.insert(data);
             });
             delete(device.modules);
             const data = prepareECS(device);
+            if (!data) return
             // console.log(JSON.stringify(data, null, 1));
-            console.log(moment(data.netatmo.dashboard_data.time_utc).format() + ': ' + data.netatmo.dashboard_data.Temperature + ' °C ' + data.netatmo.module_name);
+            let msg = data['@timestamp'] + ' ' + data.netatmo.module_name;
+            if (data.netatmo.dashboard_data && data.netatmo.dashboard_data.Temperature) {
+              msg += ': ' + data.netatmo.dashboard_data.Temperature + ' °C ';
+            }
+            console.log(msg);
             c8.insert(data);
           });
         }
@@ -230,11 +235,15 @@ function importData(c8, conf, firstDate, lastDate) {
 }
 
 function prepareECS(obj) {
-  obj.dashboard_data.time_utc = obj.dashboard_data.time_utc * 1000;
-  obj.dashboard_data.date_max_temp = obj.dashboard_data.date_max_temp * 1000;
-  obj.dashboard_data.date_min_temp = obj.dashboard_data.date_min_temp * 1000;
+  const original = JSON.stringify(obj);
+  // console.log(original);
   obj.date_setup = obj.date_setup * 1000;
   obj.last_setup = obj.last_setup * 1000;
+  if (obj.dashboard_data) {
+    obj.dashboard_data.time_utc = obj.dashboard_data.time_utc * 1000;
+    obj.dashboard_data.date_max_temp = obj.dashboard_data.date_max_temp * 1000;
+    obj.dashboard_data.date_min_temp = obj.dashboard_data.date_min_temp * 1000;
+  }
   if (obj.last_status_store) {
     obj.last_status_store = obj.last_status_store * 1000;
   }
@@ -242,9 +251,18 @@ function prepareECS(obj) {
     obj.last_seen = obj.last_seen * 1000;
     obj.last_message = obj.last_message * 1000;
   }
-  const t = moment(obj.dashboard_data.time_utc);
+  let t;
+  if (obj.dashboard_data) {
+    t = moment(obj.dashboard_data.time_utc);
+  }
+  else if (obj.last_message) {
+    t = moment(obj.last_message);
+  }
+  else {
+    return false;
+  }
   return {
-    "_id": t.format() + '-' + obj._id,
+    "id": t.format() + '-' + obj._id,
     "@timestamp": t.format(),
     "ecs": {
       "version": "1.0.1"
@@ -253,7 +271,7 @@ function prepareECS(obj) {
       "created": moment().format(),
       "dataset": "netatmo.weather",
       "module": "netatmo",
-      "original": JSON.stringify(obj),
+      "original": original,
       "start": t.format(),
       "timezone": obj.place ? obj.place.timezone : null
     },
