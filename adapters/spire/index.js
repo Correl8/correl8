@@ -94,8 +94,7 @@ adapter.importData = function(c8, conf, opts) {
         bulk.push(obj);
       }
       if (bulk.length > 0) {
-        return c8.bulk(bulk).then(function(response) {
-          let result = c8.trimBulkResults(response);
+        return c8.bulk(bulk).then(function(result) {
           console.log('Indexed ' + result.items.length + ' events in ' + result.took + ' ms.');
         }).catch(function(error) {
           console.trace(error);
@@ -123,8 +122,7 @@ adapter.importData = function(c8, conf, opts) {
         streakBulk.push(obj);
       }
       if (streakBulk.length > 0) {
-        c8.bulk(streakBulk).then(function(response) {
-          let result = c8.trimBulkResults(response);
+        c8.bulk(streakBulk).then(function(result) {
           console.log('Indexed ' + result.items.length + ' streak documents in ' + result.took + ' ms.');
           fulfill(result);
         }).catch(function(error) {
@@ -221,8 +219,7 @@ adapter.importData = function(c8, conf, opts) {
                 bulk.push(obj);
               }
               if (bulk.length > 0) {
-                c8.bulk(bulk).then(function(response) {
-                let result = c8.trimBulkResults(response);
+                c8.bulk(bulk).then(function(result) {
                   console.log('Indexed ' + result.items.length + ' events in ' + result.took + ' ms.');
                 }).catch(function(error) {
                   reject(error);
@@ -239,8 +236,7 @@ adapter.importData = function(c8, conf, opts) {
           }
 
           if (streakBulk.length > 0) {
-            c8.bulk(streakBulk).then(function(response) {
-              let result = c8.trimBulkResults(response);
+            c8.bulk(streakBulk).then(function(result) {
               if (result.errors) {
                 var messages = [];
                 for (var i=0; i<result.items.length; i++) {
