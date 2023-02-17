@@ -37,77 +37,71 @@ adapter.promptProps = {
   }
 };
 
-adapter.storeConfig = function(c8, result) {
-  return c8.config(result).then(function(){
-    console.log('Configuration stored.');
-    c8.release();
-  });
+adapter.storeConfig = async (c8, conf) => {
+  await c8.config(conf)
+  console.log('Configuration stored.')
 }
 
-adapter.importData = function(c8, conf, opts) {
-  return new Promise(function (fulfill, reject){
-    console.log('Getting first date...');
-    const lfm = new LastfmAPI({
-      'api_key' : conf.clientId,
-      'secret' : conf.clientSecret
-    });
-    let firstDate, lastDate;
-    return c8.type(adapter.types[0].name).search({
-      _source: ['timestamp'],
-      size: 1,
-      sort: [{'timestamp': 'desc'}],
-    }).then(function(response) {
-      const resp = c8.trimResults(response);
-      firstDate = new Date();
-      lastDate = opts.lastDate || new Date();;
-      if (opts.firstDate) {
-        firstDate = new Date(opts.firstDate);
-        console.log('Setting first time to ' + firstDate);
-      }
-      else if (resp && resp.timestamp) {
-        var d = new Date(resp.timestamp);
-        firstDate.setTime(d.getTime() + 1);
-        console.log('Setting first time to ' + firstDate);
-      }
-      else {
-        firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
-        console.warn('No previously indexed data, setting first time to ' + firstDate);
-      }
-      if (lastDate.getTime() >= (firstDate.getTime() + (MS_IN_DAY * MAX_DAYS))) {
-        lastDate = new Date();
-        lastDate.setTime(firstDate.getTime() + (MS_IN_DAY * MAX_DAYS) - 1000);
-        console.warn('Max time range ' + MAX_DAYS + ' days, setting end time to ' + lastDate);
-      }
-      var params = {
-        limit: 200,
-        user: conf.username,
-        from: parseInt(firstDate.getTime()/1000),
-        to: parseInt(lastDate.getTime()/1000),
-        extended: true,
-        page: 1
-      };
-      // console.log(JSON.stringify(params));
-      getRecent(c8, lfm, params).then(function(message) {
-          fulfill(message);
-	}).catch(function(error) {
-          reject(error);
-	});;
-    });
+adapter.importData = async (c8, conf, opts) => {
+  console.log('Getting first date...');
+  const lfm = new LastfmAPI({
+    'api_key' : conf.clientId,
+    'secret' : conf.clientSecret
   });
+  let firstDate, lastDate;
+  const response = await c8.type(adapter.types[0].name).search({
+    _source: ['timestamp'],
+    size: 1,
+    sort: [{'timestamp': 'desc'}],
+  });
+  const resp = c8.trimResults(response);
+  firstDate = new Date();
+  lastDate = opts.lastDate || new Date();;
+  if (opts.firstDate) {
+    firstDate = new Date(opts.firstDate);
+    console.log('Setting first time to ' + firstDate);
+  }
+  else if (resp && resp.timestamp) {
+    var d = new Date(resp.timestamp);
+    firstDate.setTime(d.getTime() + 1);
+    console.log('Setting first time to ' + firstDate);
+  }
+  else {
+    firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
+    console.warn('No previously indexed data, setting first time to ' + firstDate);
+  }
+  if (lastDate.getTime() >= (firstDate.getTime() + (MS_IN_DAY * MAX_DAYS))) {
+    lastDate = new Date();
+    lastDate.setTime(firstDate.getTime() + (MS_IN_DAY * MAX_DAYS) - 1000);
+    console.warn('Max time range ' + MAX_DAYS + ' days, setting end time to ' + lastDate);
+  }
+  var params = {
+    limit: 200,
+    user: conf.username,
+    from: parseInt(firstDate.getTime()/1000),
+    to: parseInt(lastDate.getTime()/1000),
+    extended: true,
+    page: 1
+  };
+  // console.log(JSON.stringify(params));
+  return await getRecent(c8, lfm, params);
 }
 
-function getRecent(c8, lfm, params) {
+getRecent = async (c8, lfm, params) => {
   return new Promise(function (fulfill, reject){
+    var subPromises = []
     lfm.user.getRecentTracks(params, function(err, recentTracks) {
       if (err) {
         console.trace(err);
       }
-      console.log(recentTracks.track.length + ' tracks');
+      // console.log(recentTracks.track.length + ' tracks');
       // console.log(recentTracks);
       var bulk = [];
       if (params.page < recentTracks['@attr'].totalPages) {
         params.page++;
-        getRecent(c8, lfm, params);
+        const p = getRecent(c8, lfm, params);
+        subPromises.push(p);
+        console.log(params.page, subPromises.length)
       }
       if (!recentTracks || !recentTracks.track || !recentTracks.track.length) {
         fulfill('No recent tracks.');
@@ -124,7 +118,7 @@ function getRecent(c8, lfm, params) {
       if (bulk.length > 0) {
         c8.bulk(bulk).then(function(result) {
           if (result.errors) {
-            var messages = [];
+            const messages = [];
             for (var i=0; i<result.items.length; i++) {
               if (result.items[i].index.error) {
                 messages.push(i + ': ' + result.items[i].index.error.reason);
@@ -132,7 +126,15 @@ function getRecent(c8, lfm, params) {
             }
             reject(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
           }
-          fulfill('Indexed ' + result.items.length + ' documents in ' + result.took + ' ms.');
+          const results = ['Indexed ' + params.page + ', ' + result.items.length + ' documents in ' + result.took + ' ms.'];
+          console.log(params.page + ', last: ' + subPromises.length);
+          if (subPromises.length > 0) {
+            Promise.all(subPromises).then((subResults) => {
+              console.log('got ' + subResults.length + ' subresults: ', ...subResults)
+              results.push(...subResults);
+            });
+          }
+          fulfill(results.join('\n'));
         }).catch(function(error) {
           reject(error);
           bulk = null;
