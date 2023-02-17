@@ -164,51 +164,45 @@ adapter.importData = function(c8, conf, opts) {
       size: 1,
       sort: [{'timestamp': 'desc'}],
     }).then(function(response) {
+      var resp = c8.trimResults(response);
       // console.log('Getting first date...');
-      c8.search({
-        _source: ['timestamp'],
-        size: 1,
-        sort: [{'timestamp': 'desc'}],
-      }).then(function(response) {
-        var resp = c8.trimResults(response);
-        var firstDate = new Date();
-        var lastDate = opts.lastDate || new Date();
-        var goneAsync = false;
-        firstDate.setTime(lastDate.getTime() - (MAX_DAYS * MS_IN_DAY));
-        if (opts.firstDate) {
-          firstDate = new Date(opts.firstDate);
-          // console.log('Setting first time to argument ' + firstDate);
-        }
-        else if (resp && resp.timestamp) {
-          var d = new Date(resp.timestamp);
-          // refetch yesterday for updated summary
-          firstDate.setTime(d.getTime());
-          // console.log('Setting first time to latest stored date ' + firstDate);
-        }
-        else {
-          goneAsync = true;
-          moves.getProfile(function(error, user) {
-            if (error) {
-              console.trace(error);
-              return;
-            }
-            // console.log('Setting first time to Moves profile date ' + user.profile.firstDate);
-            firstDate = dates.parseISODate(user.profile.firstDate);
-            importData(c8, conf, firstDate, lastDate).then(function(message) {
-              fulfill(message);
-            }).catch(function(error) {
-              reject(error);
-            });
-          });
-        }
-        if (!goneAsync) {
+      var firstDate = new Date();
+      var lastDate = opts.lastDate || new Date();
+      var goneAsync = false;
+      firstDate.setTime(lastDate.getTime() - (MAX_DAYS * MS_IN_DAY));
+      if (opts.firstDate) {
+        firstDate = new Date(opts.firstDate);
+        // console.log('Setting first time to argument ' + firstDate);
+      }
+      else if (resp && resp.timestamp) {
+        var d = new Date(resp.timestamp);
+        // refetch yesterday for updated summary
+        firstDate.setTime(d.getTime());
+        // console.log('Setting first time to latest stored date ' + firstDate);
+      }
+      else {
+        goneAsync = true;
+        moves.getProfile(function(error, user) {
+          if (error) {
+            console.trace(error);
+            return;
+          }
+          // console.log('Setting first time to Moves profile date ' + user.profile.firstDate);
+          firstDate = dates.parseISODate(user.profile.firstDate);
           importData(c8, conf, firstDate, lastDate).then(function(message) {
             fulfill(message);
           }).catch(function(error) {
             reject(error);
           });
-        }
-      });
+        });
+      }
+      if (!goneAsync) {
+        importData(c8, conf, firstDate, lastDate).then(function(message) {
+          fulfill(message);
+        }).catch(function(error) {
+          reject(error);
+        });
+      }
     }).catch(function(error) {
       reject(error);
     });
@@ -251,8 +245,7 @@ function importData(c8, conf, firstDate, lastDate) {
       //   console.log(JSON.stringify(bulk[i]));
       // }
       if (bulk.length > 0) {
-        c8.bulk(bulk).then(function(response) {
-          let result = c8.trimBulkResults(response);
+        c8.bulk(bulk).then(function(result) {
           if (result.errors) {
             var messages = [];
             for (var i=0; i<result.items.length; i++) {
