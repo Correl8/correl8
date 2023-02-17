@@ -82,13 +82,14 @@ adapter.importData = function(c8, conf, opts) {
       _source: ['@timestamp'],
       size: 1,
       sort: [{'@timestamp': 'desc'}],
-    }).then(function(resp) {
+    }).then(function(response) {
+      const resp = c8.trimResults(response);
       if (opts.firstDate) {
         firstDate = new Date(opts.firstDate);
         console.log('Setting first time to ' + firstDate);
       }
-      else if (resp && resp.hits && resp.hits.hits) {
-        let d = new Date(resp.hits.hits[0]._source['@timestamp']);
+      else if (resp) {
+        let d = new Date(resp['@timestamp']);
         firstDate = new Date(d.getTime() + 1);
         console.log('Setting first time to ' + firstDate);
       }
