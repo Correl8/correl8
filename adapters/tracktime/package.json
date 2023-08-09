@@ -5,10 +5,9 @@
   "main": "index.js",
   "dependencies": {
     "correl8-cli": "latest",
-    "moment": "latest",
-    "request": "latest"
+    "dayjs": "^1.11.9",
+    "got": "^13.0.0"
   },
-  "devDependencies": {},
   "scripts": {
     "start": "node node_modules/correl8-cli/app.js -a ../../index.js"
   },
