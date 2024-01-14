@@ -5,13 +5,12 @@
   "main": "index.js",
   "dependencies": {
     "correl8-cli": "latest",
+    "dayjs": "latest",
     "express": "latest",
-    "moment": "latest",
     "oura": "latest",
     "url": "latest",
     "uuid": "latest"
   },
-  "devDependencies": {},
   "scripts": {
     "start": "node node_modules/correl8-cli/app.js -a ../../index.js"
   },
