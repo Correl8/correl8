@@ -2,21 +2,20 @@ const { Client } = require('@elastic/elasticsearch')
 const dayjs = require('dayjs')
 const advancedFormat = require('dayjs/plugin/advancedFormat')
 const dayOfYear = require('dayjs/plugin/dayOfYear')
-const weekOfYear = require('dayjs/plugin/weekOfYear')
+const isoWeek = require('dayjs/plugin/isoWeek')
 dayjs.extend(dayOfYear)
+dayjs.extend(isoWeek) // advancedFormat needs this for the 'W' format
+dayjs.extend(advancedFormat)
 
 // set range for numeric timestamp guessing
 const SECONDS_PAST = 60 * 60 * 24 * 365.25 * 25; // about 25 years in the past
 const SECONDS_FUTURE = 60 * 60 * 24; // 24 hours in the future
 
 const correl8 = function(doctype, basename, clientOpts) {
-  clientOpts = clientOpts || {};
-  clientOpts.host = clientOpts.host || [{
-    host: 'localhost',
-    protocol: 'http',
-    port: 9200,
-    auth: 'elastic:changeme'
-  }];
+  clientOpts = Object.assign({}, clientOpts);
+  if (!clientOpts.node && !clientOpts.nodes && !clientOpts.cloud) {
+    clientOpts.node = 'http://localhost:9200';
+  }
 
   let self = this;
   this.INDEX_BASE = basename || 'correl8-elastic';
@@ -34,33 +33,26 @@ const correl8 = function(doctype, basename, clientOpts) {
   // .Client() must get a fresh copy of opts - using a function!
   let client = new Client(self.getClientOpts());
 
-  // config index created automatically if it doesn't exist already
-  // should be blocking
-  client.indices.exists({index: self.configIndex}).then((res) => {
-    if (!res || res.statusCode == 404) {
-      return client.indices.create({
-        index: self.configIndex,
-        body: {}
-      }).then(() => {
-        // console.log('Created config index');
-      }).catch((error) => {
-        console.error('Could not create config index! ');
-        console.trace(new Error(error));
-      });
+  const createIfMissing = async (index) => {
+    if (await client.indices.exists({index: index})) {
+      return;
     }
-  }).catch((error) => {
-    // console.error('Could not read config index! ');
-    // console.trace(error);
-    return client.indices.create({
-      index: self.configIndex,
-      body: {}
-    }).then(() => {
-      // console.log('Created config index');
-    }).catch((error) => {
-      console.error('Could not create config index! ');
-      console.log(JSON.stringify(error, null, 1));
-      console.trace(new Error(error));
-    });
+    try {
+      await client.indices.create({index: index});
+    }
+    catch(error) {
+      // somebody else may have created it in the meantime
+      if (!isAlreadyExists(error)) {
+        throw error;
+      }
+    }
+  };
+
+  // config index created automatically if it doesn't exist already
+  // methods using the config index must await for this; never rejects
+  const configReady = createIfMissing(self.configIndex).catch((error) => {
+    console.error('Could not create config index ' + self.configIndex + '!');
+    console.trace(error);
   });
 
   this.index = (newName) => {
@@ -79,6 +71,7 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.config = async (object) => {
+    await configReady;
     let params = {
       index: self.configIndex,
       // type: self.configType
@@ -87,31 +80,19 @@ const correl8 = function(doctype, basename, clientOpts) {
     searchParams.q = '_id:' + self.configId;
     searchParams.size = 1;
     if (object) {
-      const response = await client.search(searchParams);
-      if (response && response.hits && response.hits.total && response.hits.total.value) {
-	try {
-          params.id = self.configId;
-          params.body = {doc: object};
-          await client.update(params);
-        }
-        catch(error) {
-          console.error('Failed to update configuration!');
-          console.trace();
-          console.log(JSON.stringify(object, null, 1));
-          throw new Error(error);
-        }
+      try {
+        // merge into the existing document, or create it if there is none
+        // refresh makes the change visible to searches right away
+        await client.update({
+          index: self.configIndex,
+          id: self.configId,
+          refresh: true,
+          body: {doc: object, doc_as_upsert: true}
+        });
       }
-      else {
-        try {
-          params.id = self.configId;
-          params.body = object;
-          await client.index(params);
-        }
-        catch(error) {
-          console.error('Failed to create configuration!');
-          throw new Error(error);
-          console.trace();
-        }
+      catch(error) {
+        console.error('Failed to save configuration!');
+        throw new Error(error);
       }
     }
     return client.search(searchParams);
@@ -129,11 +110,7 @@ const correl8 = function(doctype, basename, clientOpts) {
     // override in any case
     properties["@timestamp"] = {type: 'date', format: 'strict_date_optional_time||epoch_millis'};
     // console.log(JSON.stringify(properties, null, 1));
-    return client.index({
-      index: self._index,
-      // type: self._type,
-      body: {}
-    }).then(() => {
+    return createIfMissing(self._index).then(() => {
       return client.indices.putMapping({
         index: self._index,
         body: {properties: properties}
@@ -146,50 +123,43 @@ const correl8 = function(doctype, basename, clientOpts) {
                      'Got error: ' + JSON.stringify(error, null, 1);
       console.error(errorMsg);
       throw new Error(error);
-    });;
+    });
   };
 
   this.isInitialized = () => {
     return client.indices.exists({index: self._index});
   };
 
-  this.clear = () => {
-    return client.indices.getMapping({index: self._index}).then((resp) => {
-      return client.indices.delete({index: self._index}).then(() => {
-        return client.indices.create({
-          index: self._index,
-          body: {}
-        }).then(() => {
-          // console.log('Created ' + self._index);
-        }).catch((error) => {
-          console.error('Could not re-create ' + self._index);
-          throw new Error(error)
-        }).then(() => {
-          const mappings = resp[self._index].mappings;
-          if (mappings && mappings.properties) {
-            if (mappings.properties.fielddata) {
-              delete(mappings.properties.fielddata);
-            }
-            return client.indices.putMapping({
-              index: self._index,
-              body: {properties: mappings.properties}
-            });
-          }
-          else {
-            console.warn('No existing mapping, set mapping with init');
-          }
-        }).catch((error) => {
-          console.error('Could not create mapping for ' + self._index);
-          throw new Error(error);
-        });
-      }).catch((error) => {
-        console.error('Could not delete existing index ' + self._index);
-        throw new Error(error);
-      });
-    }).catch((error) => {
-      console.error('Could not read mapping for existing index ' + self._index);
+  this.clear = async () => {
+    const index = self._index;
+    let mappings;
+    try {
+      const response = await client.indices.getMapping({index: index});
+      mappings = response[index].mappings;
+    }
+    catch(error) {
+      console.error('Could not read mapping for existing index ' + index);
       throw new Error(error);
-    });
+    }
+    if (!mappings || !mappings.properties) {
+      console.warn('No existing mapping, set mapping with init');
+    }
+    try {
+      await client.indices.delete({index: index});
+    }
+    catch(error) {
+      console.error('Could not delete existing index ' + index);
+      throw new Error(error);
+    }
+    try {
+      // index and mapping in one request: there is never an index without mapping
+      return await client.indices.create({index: index, mappings: mappings || {}});
+    }
+    catch(error) {
+      // the old index is gone, so the error must contain the mapping
+      throw new Error('Could not re-create ' + index + ': ' + error.message + '\n' +
+                      'The mapping was ' + JSON.stringify(mappings), {cause: error});
+    }
   };
 
   this.getMapping = () => {
@@ -197,25 +167,25 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.guessTime = (obj) => {
-    let ts;
     if (!obj) {
       return;
     }
     // timestamp is a string that can be parsed by Date.parse
     if (!isNaN(Date.parse(obj))) {
-      ts = new Date(obj);
+      return new Date(obj);
     }
+    const now = Date.now();
+    const inRange = (ms) => ms >= now - SECONDS_PAST * 1000 &&
+                            ms <= now + SECONDS_FUTURE * 1000;
+    const number = Number(obj);
     // timestamp is milliseconds within valid range
-    else if ((obj >= (ts.getTime() - SECONDS_PAST * 1000)) &&
-             (obj <= (ts.getTime() - SECONDS_FUTURE * 1000))) {
-      ts.setTime(obj);
+    if (inRange(number)) {
+      return new Date(number);
     }
     // timestamp is seconds within valid range
-    else if ((obj >= (ts.getTime() / 1000 - SECONDS_PAST)) &&
-             (obj <= (ts.getTime() / 1000 - SECONDS_FUTURE))) {
-      ts.setTime(obj * 1000);
+    if (inRange(number * 1000)) {
+      return new Date(number * 1000);
     }
-    return ts;
   };
 
   this.insert = (object) => {
@@ -262,13 +232,14 @@ const correl8 = function(doctype, basename, clientOpts) {
     return client.delete({index: self._index, id: id});
   };
 
+  // deletes the documents returned by the search: 10 unless params.size is set
   this.deleteMany = (params) => {
     return this.search(params).then((results) => {
-      // console.log(results);
-      const bulk = [];
-      for (let i=0; i<results.lenght; i++) {
-        const id = results[i]._id;
-        bulk.push({delete: {index: this._index, id: id}});
+      const bulk = results.hits.hits.map((hit) => {
+        return {delete: {_index: this._index, _id: hit._id}};
+      });
+      if (!bulk.length) {
+        return {errors: false, items: []};
       }
       // console.log(bulk);
       return this.bulk(bulk);
@@ -294,7 +265,9 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.remove = () => {
-    return client.indices.delete({index: self._index}).then((result) => {
+    return configReady.then(() => {
+      return client.indices.delete({index: self._index});
+    }).then((result) => {
       return client.indices.delete({index: self.configIndex});
     }).catch((error) => {
       console.warn('Could not delete index ' + self._index);
@@ -328,7 +301,7 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.release = () => {
-    return client.close();
+    return configReady.then(() => client.close());
   };
 
   this.trimResults = (r) => {
@@ -405,6 +378,10 @@ const correl8 = function(doctype, basename, clientOpts) {
 
 }
 
+
+const isAlreadyExists = (error) => {
+  return error?.meta?.body?.error?.type === 'resource_already_exists_exception';
+};
 
 const createMapping = (object) => {
   const properties = {};

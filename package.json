@@ -4,12 +4,15 @@
   "description": "Correl8 Node Library",
   "main": "correl8.js",
   "dependencies": {
-    "@elastic/elasticsearch": "latest",
-    "dayjs": "latest"
+    "@elastic/elasticsearch": "^9.6.1",
+    "dayjs": "^1.11.23"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {},
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test test/*.test.js"
   },
   "author": "Samuel Rinnetmäki <samuel@iki.fi>",
   "license": "ISC",
