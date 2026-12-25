@@ -128,7 +128,11 @@ async function runStream(options) {
 
   for (let count = 0; position < end || count === 0; count++) {
     if (!manual && count >= window.perRun) return false
-    if (now() >= deadline) return false
+    if (now() >= deadline) {
+      // A scheduled import goes on from the cursor next time. For a period given by hand nobody would.
+      if (manual) throw new Error(`The time ran out at ${new Date(position).toISOString()}. Import the rest separately.`)
+      return false
+    }
     stop.throwIfAborted()
     const to = Math.min(position + window.size, end)
     const from = manual ? position : position - window.overlap

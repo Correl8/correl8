@@ -141,10 +141,12 @@ async function runImport({ adapter, store, correl8, connections, log, values, si
   if (values.all && values.from) throw new UsageError('Use either --all or --from')
   const { gte: from, lt: to } = parsePeriod(values, UsageError)
   if (values.trigger && !['manual', 'schedule', 'web'].includes(values.trigger)) throw new UsageError(`Unknown trigger: ${values.trigger}`)
+  // Somebody who asks for a period waits for it. From the web server there is a limit.
+  const runTime = from && !values.trigger ? Infinity : undefined
   let result
   do {
     result = await runAdapter({
-      adapter, store, correl8, connections, log, signal, from, to, trigger: values.trigger ?? 'manual', ...io.run,
+      adapter, store, correl8, connections, log, signal, from, to, trigger: values.trigger ?? 'manual', runTime, ...io.run,
     })
     if (values.verbose) {
       out(`${adapter.title}: ${result.status}, ${result.indexed} documents, ${result.windows} periods${result.more ? ', more on the next run' : ''}`)

@@ -258,3 +258,14 @@ test('streams that are furthest behind go first, so the time of a run is enough 
   await testRun(adapter, { ...options, world: first.world })
   assert.deepEqual(order.slice(0, 3), ['a', 'b', 'c'])
 })
+
+test('a period given by hand that takes too long says how far it came', async () => {
+  let clock = Date.parse(NOW)
+  const { adapter } = demo({ async import() { clock += 60_000 } })
+  const options = { now: () => clock, from: ago(100), to: ago(50) }
+  const cut = await testRun(adapter, { ...options, runTime: 90_000 })
+  assert.deepEqual([cut.status, cut.windows], ['partial', 2])
+  assert.match(cut.errors[0].error.message, new RegExp(`ran out at ${ago(80).toISOString().slice(0, 10)}`))
+  const whole = await testRun(adapter, { ...options, runTime: Infinity })
+  assert.deepEqual([whole.status, whole.windows], ['ok', 5])
+})
