@@ -1,0 +1,19 @@
+{
+  "name": "correl8-adapter-moves",
+  "version": "1.0.0",
+  "description": "Import data from Moves app into Correl8.me",
+  "main": "index.js",
+  "dependencies": {
+    "correl8-cli": "^0.1.0",
+    "express": "^4.14.0",
+    "moves": "^0.0.2",
+    "moves-api": "0.0.4",
+    "moves-date": "^0.1.2"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "start": "node node_modules/correl8-cli/app.js -a ../../index.js"
+  },
+  "author": "Samuel Rinnetmäki <samuel@iki.fi>",
+  "license": "ISC"
+}

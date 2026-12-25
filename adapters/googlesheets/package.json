@@ -1,0 +1,18 @@
+{
+  "name": "correl8-adapter-googlesheets",
+  "version": "1.0.0",
+  "description": "Import data from Google Sheets into Correl8.me",
+  "main": "index.js",
+  "dependencies": {
+    "correl8-cli": "latest",
+    "googleapis": "latest",
+    "moment": "latest",
+    "prompt": "latest"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "start": "node node_modules/correl8-cli/app.js -a ../../index.js"
+  },
+  "author": "Samuel Rinnetmäki <samuel@iki.fi>",
+  "license": "ISC"
+}

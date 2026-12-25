@@ -1,0 +1,19 @@
+{
+  "name": "correl8-adapter-googlecalendar",
+  "version": "1.0.0",
+  "description": "Import data from Google Calendar into Correl8.me",
+  "main": "index.js",
+  "dependencies": {
+    "correl8-cli": "latest",
+    "google-auth-library": "latest",
+    "googleapis": "latest",
+    "moment": "latest",
+    "prompt": "latest"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "start": "node node_modules/correl8-cli/app.js -a ../../index.js "
+  },
+  "author": "Samuel Rinnetmäki <samuel@iki.fi>",
+  "license": "ISC"
+}
