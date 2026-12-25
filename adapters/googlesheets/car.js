@@ -1,4 +1,4 @@
-const fs = require('fs');
+const fs = require('fs/promises');
 const {google} = require('googleapis');
 const prompt = require('prompt');
 const moment = require('moment');
@@ -99,10 +99,10 @@ adapter.types = [
         "name": 'keyword',
       },
       "sheet": {
-        carModel: "keyword",
-        cost: "float",
-        type: "keyword",
-        desc: "keyword"
+        "carModel": "keyword",
+        "cost": "float",
+        "type": "keyword",
+        "desc": "keyword"
       }
     }
   }
@@ -125,13 +125,10 @@ adapter.promptProps = {
   }
 };
 
-adapter.storeConfig = (c8, result) => {
+adapter.storeConfig = async (c8, result) => {
   const conf = result;
-  fs.readFile(result.authconfig, (err, content) => {
-    if (err) {
-      console.log('Error loading client secret file: ' + err);
-      return;
-    }
+  try {
+    const content = await fs.readFile(result.authconfig)
     Object.assign(conf, JSON.parse(content));
     // console.log(conf);
     const auth = google.auth;
@@ -156,7 +153,7 @@ adapter.storeConfig = (c8, result) => {
     }
     prompt.get(promptProps, (err, result) => {
       if (err) {
-        console.trace(err);
+        console.error(err);
       }
       else {
         oauth2Client.getToken(result.code, async (err, token) => {
@@ -173,8 +170,13 @@ adapter.storeConfig = (c8, result) => {
           process.exit;
         });
       }
-    });
-  });
+    })
+  }
+  catch(e) {
+    console.warn('Error loading client secret file: ' + err);
+    console.error(e)
+    return;
+  }
 }
 
 adapter.importData = (c8, conf, opts) => {
@@ -319,7 +321,7 @@ adapter.importData = (c8, conf, opts) => {
             costBulk[costBulk.length-1].event.module = "other";
           }
   	  // console.log(row[0]);
-          console.log(ts.format('YYYY-MM-DD') + ': ' + row[5] + ' litres @ ' + Math.round(row[7]*100)/100 + ' €/l (' + row[6]+ ')');
+          // console.log(ts.format('YYYY-MM-DD') + ': ' + row[5] + ' litres @ ' + Math.round(row[7]*100)/100 + ' €/l (' + row[6]+ ')');
           bulk.push({index: {_index: c8.type(adapter.types[0].name)._index, _id: ts}});
           bulk.push(values);
         }
@@ -357,7 +359,7 @@ adapter.importData = (c8, conf, opts) => {
         else {
           console.log('No cost data available');
         }
-        fulfill('Indexed ' + bulk.length + ' rows, + ' + costBulk.length + ' cost entries.');
+        fulfill('Indexed ' + bulk.length + ' rows + ' + costBulk.length + ' cost entries.');
       }
     }
     catch(e) {
