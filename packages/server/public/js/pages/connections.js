@@ -3,7 +3,6 @@ import { get, put, remove } from '../api.js'
 import { actionButton, copyable, h, setText, state } from '../dom.js'
 import { settingsForm } from '../fields.js'
 import { list } from '../format.js'
-import { isSignInRefused } from '../health.js'
 import { ask, warnOf } from '../messages.js'
 import { connectionState, signInTo, takeOrigin } from '../signin-to.js'
 
@@ -11,15 +10,12 @@ export async function connections({ root, query, signal, setTitle, replaceHash }
   setTitle('Connections')
   const [all, adapters] = await Promise.all([get('/connections', { signal }), get('/adapters', { signal })])
   const titleOf = (id) => adapters.find((adapter) => adapter.id === id)?.title ?? id
-  // what the runs say is older than a sign-in that has just been made
-  const refusedFor = ({ provider, adapters: ids }) => (provider === query.get('connected') ? []
-    : adapters.filter((adapter) => ids.includes(adapter.id) && isSignInRefused(adapter)))
 
   const banner = resultOf(query, all)
   // so that a reload doesn't tell it again
   if (banner) replaceHash('#/connections')
 
-  const panels = all.map((connection) => connectionPanel({ connection, titleOf, refusedFor, signal }))
+  const panels = all.map((connection) => connectionPanel({ connection, titleOf, signal }))
   root.append(
     h('h1', { tabindex: -1 }, 'Connections'),
     h('p', { class: 'intro' }, 'Services that need a sign-in. One sign-in serves all adapters that use the service.'),
@@ -44,7 +40,7 @@ function resultOf(query, all) {
   return h('div', { class: 'banner good', role: 'status', tabindex: -1 }, h('p', null, h('strong', null, `${title} is connected.`)), back)
 }
 
-function connectionPanel({ connection: first, titleOf, refusedFor, signal }) {
+function connectionPanel({ connection: first, titleOf, signal }) {
   let connection = first
   const { provider, title } = connection
   const path = `/connections/${encodeURIComponent(provider)}`
@@ -52,7 +48,7 @@ function connectionPanel({ connection: first, titleOf, refusedFor, signal }) {
   const headingId = `connection-${provider}`
 
   const status = h('p', { role: 'status' })
-  const refusal = h('p', null, 'Connect again, or run the adapter now if you have done that since then.')
+  const refusal = h('p', null, `${title} no longer accepts the sign-in. What uses it can't import until you connect again.`)
   const connect = actionButton({ label: 'Connect', busyLabel: 'Connecting…' }, async () => {
     try {
       await signInTo(provider, undefined, signal)
@@ -96,20 +92,20 @@ function connectionPanel({ connection: first, titleOf, refusedFor, signal }) {
   const granted = h('details', null, h('summary', null, 'Permissions'), permissions)
 
   const update = () => {
-    const refused = connection.connected && refusedFor(connection).length > 0
-    const shown = connectionState(connection, refused)
+    const { configured, connected, refused } = connection
+    const shown = connectionState(connection)
     refusal.hidden = !refused
     if (status.dataset.shown !== shown.label) {
       status.dataset.shown = shown.label
       status.replaceChildren(state(shown, shown.tone))
     }
-    if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connection.connected ? 'Connect again' : 'Connect')
+    if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connected || refused ? 'Connect again' : 'Connect')
     connect.setAttribute('aria-label', `${connect.textContent}: ${title}`)
-    connect.hidden = !connection.configured
-    connect.classList.toggle('primary', refused || (!connection.connected && users.length > 0))
-    disconnect.hidden = !connection.connected
+    connect.hidden = !configured
+    connect.classList.toggle('primary', !connected && users.length > 0)
+    disconnect.hidden = !connected
     disconnect.setAttribute('aria-label', `Disconnect: ${title}`)
-    granted.hidden = !connection.connected || !connection.scopes.length
+    granted.hidden = !connected || !connection.scopes.length
     permissions.replaceChildren(...connection.scopes.map((scope) => h('li', null, scope)))
   }
   update()

@@ -3,10 +3,9 @@ import { post } from './api.js'
 
 const KEY = 'signin' // where the user came from, until the provider sends the browser back
 
-/** @param {object} connection @param {boolean} [refused] did the last run find out that it doesn't work? */
-export function connectionState({ configured, connected }, refused = false) {
+export function connectionState({ configured, connected, refused }) {
   if (!configured) return { label: 'No client ID and secret', icon: 'unconfigured', tone: 'unconfigured' }
-  if (connected && refused) return { label: 'Refused in the last run', icon: 'failing', tone: 'failing' }
+  if (refused) return { label: 'Sign-in withdrawn', icon: 'failing', tone: 'failing' }
   return connected ? { label: 'Connected', icon: 'ok', tone: 'ok' } : { label: 'Not connected', icon: 'failing', tone: 'stale' }
 }
 

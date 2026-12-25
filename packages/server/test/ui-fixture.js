@@ -35,7 +35,7 @@ const inventAdapters = () => [
   },
   {
     id: 'googlecalendar', title: 'Google Calendar', description: 'Events of all calendars in the account', cron: '*/15 * * * *',
-    connection: 'google', newest: 25 * MINUTE, every: 15 * MINUTE, indexed: 0,
+    connection: 'google', periods: false, newest: 25 * MINUTE, every: 15 * MINUTE, indexed: 0,
   },
   {
     id: 'rescuetime', title: 'RescueTime', description: 'Time spent in applications and on web sites', cron: '*/30 * * * *',
@@ -48,7 +48,7 @@ const inventAdapters = () => [
   {
     id: 'netatmo', title: 'Netatmo', description: 'Temperature, humidity, carbon dioxide and noise at home', cron: '*/10 * * * *',
     connection: 'netatmo', newest: 9 * DAY, every: 10 * MINUTE, outcome: 'failed', failures: 120,
-    error: 'Netatmo no longer accepts the sign-in (invalid_grant). Connect it again.',
+    error: 'Netatmo no longer accepts the sign-in. Connect it again.',
   },
   {
     id: 'heatpump', title: 'Heat pump, electricity meter and the temperature sensors of the summer cottage',
@@ -69,8 +69,12 @@ const inventAdapters = () => [
     values: { folder: '/var/lib/heatpump/export', limit: 45, zones: 'Ground floor\nUpstairs\nCottage', resolution: '10', password: 'invented' },
   },
   { id: 'tracktime', title: 'TrackTime', description: 'Hours by project', cron: '0 6 * * *', newest: 19 * HOUR, every: DAY, indexed: 12 },
-  { id: 'googlesheets', title: 'Google Sheets', description: 'Rows of a spreadsheet', cron: '20 5 * * 1', connection: 'google', newest: 4 * DAY, every: 7 * DAY, indexed: 7 },
-  { id: 'neurio', title: 'Neurio', description: 'Electricity used at home', cron: '*/10 * * * *', newest: 6 * MINUTE, every: 10 * MINUTE, indexed: 10, settings: API_KEY, values: { key: 'invented-key' } },
+  {
+    id: 'googlesheets', title: 'Google Sheets', description: 'Rows of a spreadsheet', cron: '20 5 * * 1', connection: 'google', periods: false,
+    newest: 11 * DAY, every: 7 * DAY, indexed: 7, outcome: 'failed', failures: 1, error: 'Google answered 404: Unable to parse range',
+  },
+  // runs, but has never brought anything
+  { id: 'neurio', title: 'Neurio', description: 'Electricity used at home', cron: '*/10 * * * *', since: 12 * DAY, every: 10 * MINUTE, indexed: 0, settings: API_KEY, values: { key: 'invented-key' } },
   { id: 'overland', title: 'Overland', description: 'Locations from the Overland app on a phone', kind: 'receiver', newest: 12 * MINUTE, values: { token: 'invented-token' } },
   { id: 'oura', title: 'Oura', description: 'Sleep, readiness and activity from the ring', cron: '30 * * * *', connection: 'oura', enabled: false, newest: 700 * DAY, every: HOUR, indexed: 4, pastFrom: 700 * DAY },
   { id: 'op', title: 'OP', description: 'Bank transactions from a file', cron: '0 7 1 1 *', enabled: false, newest: 340 * DAY, every: 365 * DAY, indexed: 611, pastFrom: 340 * DAY, runs: 3 },
@@ -88,7 +92,7 @@ function inventConnections() {
   return {
     google: { title: 'Google', values: values(), connected: true, scopes: ['https://www.example.com/auth/calendar.readonly', 'https://www.example.com/auth/spreadsheets.readonly'] },
     withings: { title: 'Withings', values: values(), connected: true, scopes: ['user.metrics', 'user.activity'] },
-    netatmo: { title: 'Netatmo', values: values(), connected: true, scopes: ['read_station'] },
+    netatmo: { title: 'Netatmo', values: values(), connected: false, refused: true, scopes: ['read_station'] },
     oura: { title: 'Oura', values: values(), connected: true, scopes: ['daily'] },
   }
 }
@@ -99,14 +103,15 @@ function inventConnections() {
  * @param {number} [options.delay] ms before each answer
  * @param {number} [options.runTime] ms that a run takes
  * @param {boolean} [options.setupNeeded] there is no account yet
+ * @param {string} [options.timeZone] of the server. Only named: its schedules still follow the clock of this process
  * @returns an object to look at and to change while it runs:
  *   slow: { 'GET /api/adapters': ms }, fail: { 'PUT /api/…': { status, body } },
  *   down: true drops every connection, sessions.clear() ends all sessions, requests: what came in,
  *   signinError: what the provider says instead of yes
  */
-export async function startFixture({ port = 0, delay = 0, runTime = 4000, setupNeeded = false } = {}) {
+export async function startFixture({ port = 0, delay = 0, runTime = 4000, setupNeeded = false, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
   const fixture = {
-    delay, runTime, setupNeeded, down: false, slow: {}, fail: {}, requests: [], signinError: undefined,
+    delay, runTime, setupNeeded, timeZone, down: false, slow: {}, fail: {}, requests: [], signinError: undefined,
     sessions: new Set(), password: 'demo-password', wrongPasswords: 0,
     adapters: new Map(inventAdapters().map((adapter) => [adapter.id, prepare(adapter)])),
     connections: inventConnections(),
@@ -143,7 +148,7 @@ export async function startFixture({ port = 0, delay = 0, runTime = 4000, setupN
 }
 
 function prepare(invented) {
-  const adapter = { kind: 'import', enabled: true, values: {}, outcome: 'ok', failures: 0, runs: 120, ...invented }
+  const adapter = { kind: 'import', enabled: true, periods: true, values: {}, outcome: 'ok', failures: 0, runs: 120, ...invented }
   const past = []
   for (let i = 0; adapter.every && i < adapter.runs; i++) {
     const started = (adapter.pastFrom ?? adapter.every / 3) + i * adapter.every
@@ -171,7 +176,7 @@ async function sendPage(fixture, url, response) {
     // stands for the page of Google and the others, where the user says yes or no
     const provider = url.searchParams.get('for')
     if (fixture.signinError) return to(`/#/connections?error=${encodeURIComponent(fixture.signinError)}`)
-    Object.assign(fixture.connections[provider], { connected: true, scopes: ['invented.scope'] })
+    Object.assign(fixture.connections[provider], { connected: true, refused: false, scopes: ['invented.scope'] })
     return to(`/#/connections?connected=${provider}`)
   }
   const file = path.join(PUBLIC, path.normalize(url.pathname === '/' ? '/index.html' : url.pathname))
@@ -198,7 +203,7 @@ function answerTo(fixture, request, url, body) {
   const route = `${method} ${area}${part ? `/${part}` : ''}`
 
   if (method !== 'GET' && request.headers['x-correl8'] !== '1') throw failure(403, 'The header X-Correl8 is missing')
-  if (route === 'GET session') return { answer: { user: signedIn ? { name: 'demo' } : null, setupNeeded: fixture.setupNeeded } }
+  if (route === 'GET session') return { answer: { user: signedIn ? { name: 'demo' } : null, setupNeeded: fixture.setupNeeded, timeZone: fixture.timeZone } }
   if (route === 'POST login') return login(fixture, body)
   if (!signedIn) throw failure(401, 'Sign in first')
 
@@ -232,7 +237,7 @@ function answerTo(fixture, request, url, body) {
       if (!connection(fixture, id).configured) throw failure(400, 'The client ID and secret are missing')
       return { answer: { url: `${fixture.url}/provider?for=${id}` } }
     case 'DELETE connections':
-      Object.assign(fixture.connections[id], { connected: false, scopes: [] })
+      Object.assign(fixture.connections[id], { connected: false, refused: false, scopes: [] })
       return { answer: connection(fixture, id) }
     default:
       throw failure(404, 'Not found')
@@ -277,19 +282,20 @@ function problemOf(fixture, adapter) {
   const labels = missing(adapter)
   if (labels.length) return `Missing settings: ${labels.join(', ')}`
   if (!adapter.connection) return undefined
-  const { title, configured, connected } = connection(fixture, adapter.connection)
+  const { title, configured, connected, refused } = connection(fixture, adapter.connection)
   if (!configured) return `${title}: the client ID and secret are missing`
+  if (refused) return `${title} no longer accepts the sign-in. Connect it again.`
   return connected ? undefined : `Not connected to ${title}`
 }
 
 function healthOf(fixture, adapter, enabled) {
   const finished = adapter.runs.find((run) => run.status !== 'running')
-  const age = adapter.newestEvent ? Date.now() - Date.parse(adapter.newestEvent) : 0
+  const age = adapter.newestEvent ? Date.now() - Date.parse(adapter.newestEvent) : adapter.since ?? 0
   const problem = problemOf(fixture, adapter)
   if (problem) return { health: 'unconfigured', message: problem }
   if (!enabled) return { health: 'paused', message: '' }
   if (finished && finished.status !== 'ok') return { health: 'failing', message: finished.error.split('\n')[0] }
-  if (age > 7 * DAY) return { health: 'stale', message: `Nothing new for ${Math.floor(age / DAY)} days` }
+  if (age > 7 * DAY) return { health: 'stale', message: adapter.newestEvent ? `Nothing new for ${Math.floor(age / DAY)} days` : `Nothing has come in ${Math.floor(age / DAY)} days` }
   return { health: 'ok', message: '' }
 }
 
@@ -312,20 +318,21 @@ function describe({ schema, values }) {
 }
 
 function details(fixture, adapter) {
-  const { provider, title, configured, connected } = adapter.connection ? connection(fixture, adapter.connection) : {}
+  const { provider, title, configured, connected, refused } = adapter.connection ? connection(fixture, adapter.connection) : {}
   return {
     ...summary(fixture, adapter),
     settings: describe(adapter),
-    connection: provider ? { provider, title, configured, connected } : null,
+    connection: provider ? { provider, title, configured, connected, refused } : null,
+    periods: adapter.periods,
     suggestedCron: adapter.suggestedCron,
     ...(adapter.kind === 'receiver' && { receiveUrl: `https://correl8.example.com/receive/${adapter.id}` }),
   }
 }
 
 function connection(fixture, provider) {
-  const { title, values, connected, scopes } = fixture.connections[provider]
+  const { title, values, connected, refused = false, scopes } = fixture.connections[provider]
   return {
-    provider, title, configured: !missing({ schema: CLIENT, values }).length, connected, scopes,
+    provider, title, configured: !missing({ schema: CLIENT, values }).length, connected, refused, scopes,
     settings: describe({ schema: CLIENT, values }),
     adapters: [...fixture.adapters.values()].filter((adapter) => adapter.connection === provider).map(({ id }) => id),
     redirectUri: 'https://correl8.example.com/authcallback',
@@ -358,7 +365,11 @@ function saveSchedule(fixture, adapter, { cron, enabled }) {
   Object.assign(adapter, { cron, enabled })
 }
 
-function startRun(fixture, adapter, { from, to }) {
+function startRun(fixture, adapter, { from, to, again }) {
+  const problem = problemOf(fixture, adapter)
+  if (problem) throw failure(400, problem)
+  if (from && !adapter.periods) throw failure(400, `${adapter.title} is not read by dates`)
+  if (again && adapter.periods) throw failure(400, `${adapter.title} is read by dates. Choose a period instead.`)
   if (adapter.runs[0]?.status === 'running') throw failure(409, `${adapter.title} is already running`)
   if (from && to && from > to) throw failure(400, "This period isn't valid", { to: 'Must not be before the first day' })
   const run = { id: (adapter.runs[0]?.id ?? 0) + 1, trigger: 'web', started: ago(0), finished: null, status: 'running', indexed: 0, windows: 0, error: null }

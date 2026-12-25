@@ -22,6 +22,7 @@ const pageRoot = $('page')
 const signinRoot = $('signin')
 
 let user
+let timeZone // of the server
 let current // { hash, controller, unsaved }
 
 // Session
@@ -82,7 +83,7 @@ async function show(hash, { first = false } = {}) {
   try {
     if (!found) throw new ApiError('There is no such page.')
     const result = await found.open({
-      root, signal, query, user, setTitle, signOut,
+      root, signal, query, user, timeZone, setTitle, signOut,
       params: found.path.exec(path).slice(1).map(decodeURIComponent),
       replaceHash(next) {
         history.replaceState(null, '', next)
@@ -149,6 +150,7 @@ async function start() {
   try {
     const session = await get('/session', { session: false })
     user = session.user
+    timeZone = session.timeZone
     if (!user) await askToSignIn({ lost: false, setupNeeded: session.setupNeeded })
   } catch (error) {
     pageRoot.hidden = false

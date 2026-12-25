@@ -7,9 +7,9 @@ const PATIENCE = 60_000 // for the run to appear in the history
 
 const started = new Map() // adapter id → the run before it, and when
 
-/** @param {object} adapter @param {{from?: string, to?: string}} [period] */
-export async function startRun(adapter, period = {}, options) {
-  await post(`/adapters/${encodeURIComponent(adapter.id)}/runs`, period, options)
+/** @param {object} adapter @param {{from?: string, to?: string, again?: boolean}} [what] nothing: go on from the last time */
+export async function startRun(adapter, what = {}, options) {
+  await post(`/adapters/${encodeURIComponent(adapter.id)}/runs`, what, options)
   started.set(adapter.id, { before: adapter.lastRun?.id, at: Date.now() })
 }
 

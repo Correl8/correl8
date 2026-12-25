@@ -97,8 +97,9 @@ export function checkPeriod({ from, to }, today) {
   return {}
 }
 
-/** YYYY-MM-DD of the user's own day, not of UTC. */
-export function isoDay(date) {
-  const pad = (number) => String(number).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+/** YYYY-MM-DD of the day it is in a time zone. Without one, in that of the browser. */
+export function isoDay(date, timeZone) {
+  const format = new Intl.DateTimeFormat('en-US', { timeZone: timeZone || undefined, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const { year, month, day } = Object.fromEntries(format.formatToParts(date).map(({ type, value }) => [type, value]))
+  return `${year}-${month}-${day}`
 }

@@ -5,8 +5,8 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { checkChoice, describeCron, parseCron, sameCron, toCron } from '../public/js/cron.js'
-import { count, duration, exactTime, linkParts, list, relativeTime } from '../public/js/format.js'
-import { groupAdapters, healthOf, isSignInRefused, markRepeats, needsAttention, reasonOf, runState, summarize } from '../public/js/health.js'
+import { count, duration, exactTime, foreignZone, linkParts, list, relativeTime } from '../public/js/format.js'
+import { groupAdapters, healthOf, isRefused, markRepeats, needsAttention, reasonOf, runState, summarize } from '../public/js/health.js'
 import { checkPeriod, defaultText, isChanged, isoDay, optionsOf, readChanges, shownValue } from '../public/js/values.js'
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url))
@@ -145,7 +145,18 @@ test('a period to import', () => {
   assert.deepEqual(Object.keys(checkPeriod({ from: '', to: '2026-06-01' }, '2026-06-15')), ['from'])
   assert.deepEqual(Object.keys(checkPeriod({ from: '2026-06-16', to: '' }, '2026-06-15')), ['from'])
   assert.deepEqual(Object.keys(checkPeriod({ from: '2026-06-02', to: '2026-06-01' }, '2026-06-15')), ['to'])
+})
+
+test('days and times of a server in another time zone', () => {
   assert.equal(isoDay(new Date(2026, 0, 5, 0, 30)), '2026-01-05')
+  const evening = new Date('2026-06-15T21:30:00Z')
+  assert.equal(isoDay(evening, 'Europe/Helsinki'), '2026-06-16')
+  assert.equal(isoDay(evening, 'America/New_York'), '2026-06-15')
+  assert.equal(foreignZone('Europe/Helsinki', 'Europe/Helsinki'), '')
+  assert.equal(foreignZone('Etc/UTC', 'UTC'), '')
+  assert.equal(foreignZone('Europe/Helsinki', 'Europe/London'), 'Europe/Helsinki')
+  assert.equal(foreignZone('Mars/Olympus', 'Europe/London'), 'Mars/Olympus')
+  assert.equal(foreignZone(undefined, 'Europe/London'), '')
 })
 
 const adapter = (health, more = {}) => ({ id: health, title: health, kind: 'import', health, message: '', enabled: true, ...more })
@@ -171,13 +182,19 @@ test('switched on but not able to run needs attention, except for receivers, whi
   assert.ok(needsAttention({ ...receiver, health: 'stale' }))
 })
 
-test('a run tells that a sign-in no longer works', () => {
-  const failing = (message) => isSignInRefused(adapter('failing', { message }))
-  assert.ok(failing('Netatmo no longer accepts the sign-in (invalid_grant). Connect it again.'))
-  assert.ok(failing('Google has to be connected again to allow calendar.readonly'))
-  assert.ok(failing("Google isn't connected"))
-  assert.ok(!failing('connect ETIMEDOUT 192.0.2.17:443'))
-  assert.ok(!isSignInRefused(adapter('ok')))
+test('a withdrawn sign-in has its own name, and needs attention if the adapter is switched on', () => {
+  const message = 'Netatmo no longer accepts the sign-in. Connect it again.'
+  const refused = adapter('unconfigured', { title: 'z', message, connection: { refused: true } })
+  assert.ok(isRefused(refused) && needsAttention(refused))
+  assert.deepEqual(healthOf(refused), { label: 'Sign-in withdrawn', icon: 'failing', tone: 'failing' })
+  assert.equal(reasonOf(refused), message)
+  const off = { ...refused, enabled: false }
+  assert.ok(!needsAttention(off))
+  assert.deepEqual(healthOf(off), { label: 'Sign-in withdrawn', icon: 'unconfigured', tone: 'unconfigured' })
+  assert.equal(summarize(groupAdapters([off, adapter('unconfigured', { enabled: false })])).details, '1 sign-in withdrawn, 1 not set up')
+  assert.deepEqual(groupAdapters([adapter('stale'), refused]).attention.map(({ health }) => health), ['unconfigured', 'stale'])
+  // connected, but something else is missing
+  assert.equal(healthOf({ ...refused, connection: { refused: false } }).label, 'Not set up')
 })
 
 test('states in words', () => {
@@ -185,7 +202,9 @@ test('states in words', () => {
   assert.equal(healthOf(adapter('something new')).label, 'something new')
   assert.equal(healthOf(adapter('ok', { newestEvent: '2026-06-15T12:00:00Z' })).label, 'Working')
   assert.equal(healthOf(adapter('ok')).label, 'Waiting for data')
-  assert.equal(reasonOf(adapter('stale', { message: 'Nothing new for 9 days' })), 'Nothing new for 9 days, although it runs without errors')
+  const lastRun = { status: 'ok' }
+  assert.equal(reasonOf(adapter('stale', { message: 'Nothing new for 9 days', lastRun })), 'Nothing new for 9 days, although it runs without errors')
+  assert.equal(reasonOf(adapter('stale', { message: 'Nothing has come in 9 days', lastRun: null })), 'Nothing has come in 9 days')
   assert.equal(runState({ status: 'partial' }).label, 'Partly failed')
   assert.deepEqual(markRepeats([{ error: 'x' }, { error: 'x' }, {}, { error: 'x' }]).map((run) => run.repeated), [false, true, false, false])
 })

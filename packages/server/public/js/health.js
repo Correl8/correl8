@@ -23,6 +23,9 @@ export const triggerLabel = (trigger) => TRIGGERS[trigger] ?? trigger ?? ''
 /** Receivers have no schedule and no runs: a device sends its data when it likes. */
 export const isReceiver = ({ kind }) => kind === 'receiver'
 
+/** The provider no longer accepts the sign-in, and only the user can give a new one. */
+export const isRefused = (adapter) => adapter.health === 'unconfigured' && Boolean(adapter.connection?.refused)
+
 /** The state as a word, an icon and a colour. */
 export function healthOf(adapter) {
   const { health } = adapter
@@ -30,7 +33,9 @@ export function healthOf(adapter) {
   // Nothing is wrong, but nobody has seen it work either.
   if (health === 'ok' && !adapter.newestEvent) return { label: 'Waiting for data', icon: 'unconfigured', tone: 'paused' }
   if (health === 'failing' && adapter.lastRun?.status === 'partial') return { label: 'Partly failing', icon, tone: health }
-  return { label, icon, tone: isStuck(adapter) ? 'failing' : health }
+  const stuck = isStuck(adapter)
+  if (isRefused(adapter)) return { label: 'Sign-in withdrawn', icon: stuck ? 'failing' : icon, tone: stuck ? 'failing' : health }
+  return { label, icon, tone: stuck ? 'failing' : health }
 }
 
 // Switched on, but it can't run. Receivers are always on, so for them it says nothing.
@@ -44,16 +49,9 @@ export function needsAttention(adapter) {
 /** Why, in one sentence. Empty if there is nothing to say. */
 export function reasonOf(adapter) {
   const message = adapter.message ?? ''
-  if (adapter.health === 'stale' && !isReceiver(adapter)) return `${message || 'Nothing new'}, although it runs without errors`
-  if (isStuck(adapter)) return `Switched on, but can't run. ${message}`.trim()
+  if (adapter.health === 'stale' && adapter.lastRun) return `${message || 'Nothing new'}, although it runs without errors`
+  if (isStuck(adapter) && !isRefused(adapter)) return `Switched on, but can't run. ${message}`.trim()
   return message
-}
-
-/**
- * A sign-in that was withdrawn at the other end still counts as connected here. Only the run finds out.
- */
-export function isSignInRefused({ health, message }) {
-  return health === 'failing' && /\bconnect(ed)? (it )?again\b|isn't connected/i.test(message ?? '')
 }
 
 export function runState({ status }) {
@@ -61,8 +59,8 @@ export function runState({ status }) {
 }
 
 export function groupAdapters(adapters) {
-  const sorted = [...adapters].sort((a, b) => (
-    ORDER.indexOf(a.health) - ORDER.indexOf(b.health) || a.title.localeCompare(b.title)))
+  const rank = (adapter) => ORDER.indexOf(isStuck(adapter) ? 'failing' : adapter.health)
+  const sorted = [...adapters].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
   const rest = sorted.filter((adapter) => !needsAttention(adapter))
   return {
     attention: sorted.filter(needsAttention),
@@ -74,13 +72,15 @@ export function groupAdapters(adapters) {
 /** The heading of the overview, and the line below it. */
 export function summarize({ attention, working, off }) {
   const paused = off.filter(({ health }) => health === 'paused').length
-  const missing = off.length - paused
+  const withdrawn = off.filter(isRefused).length
+  const missing = off.length - paused - withdrawn
   let headline = 'Nothing is running yet'
   if (attention.length) headline = `${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention`
   else if (working.length) headline = 'Everything is working'
   const details = [
     working.length > 0 && (attention.length ? `${working.length} working` : `${count(working.length, 'source')} up to date`),
     paused > 0 && `${paused} paused`,
+    withdrawn > 0 && `${count(withdrawn, 'sign-in')} withdrawn`,
     missing > 0 && `${missing} not set up`,
   ]
   return { headline, details: details.filter(Boolean).join(', ') }

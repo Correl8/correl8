@@ -45,8 +45,13 @@ function add(place, text) {
   return message
 }
 
-/** Asks before something that can't simply be undone. @returns {Promise<boolean>} */
-export function ask({ title, text, yes, no = 'Cancel' }) {
+/**
+ * Asks before something that can't simply be undone.
+ * @param {{title: string, text: string, yes: string, no?: string, danger?: boolean}} question danger:
+ *   something gets lost
+ * @returns {Promise<boolean>}
+ */
+export function ask({ title, text, yes, no = 'Cancel', danger = true }) {
   return new Promise((resolve) => {
     const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'dialog-title', 'aria-describedby': 'dialog-text' },
       h('form', { method: 'dialog' },
@@ -54,7 +59,7 @@ export function ask({ title, text, yes, no = 'Cancel' }) {
         h('p', { id: 'dialog-text' }, text),
         h('div', { class: 'buttons' },
           h('button', { class: 'button', value: 'no', autofocus: true }, no),
-          h('button', { class: 'button danger', value: 'yes' }, yes))))
+          h('button', { class: `button ${danger ? 'danger' : 'primary'}`, value: 'yes' }, yes))))
     dialog.addEventListener('close', () => {
       dialog.remove()
       resolve(dialog.returnValue === 'yes')

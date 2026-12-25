@@ -2,9 +2,9 @@
 import { get, put } from '../api.js'
 import { actionButton, arrange, copyable, h, setText, setWhen, state, when } from '../dom.js'
 import { formFooter, labelled, settingsForm } from '../fields.js'
-import { count, duration, exactTime, number } from '../format.js'
-import { healthOf, isReceiver, isSignInRefused, markRepeats, needsAttention, reasonOf, runState, triggerLabel } from '../health.js'
-import { warnOf } from '../messages.js'
+import { count, duration, exactTime, foreignZone, number } from '../format.js'
+import { healthOf, isReceiver, markRepeats, needsAttention, reasonOf, runState, triggerLabel } from '../health.js'
+import { ask, warnOf } from '../messages.js'
 import { poll } from '../poll.js'
 import { runButton } from '../run-button.js'
 import { pace, startRun, watchRuns } from '../runs.js'
@@ -16,7 +16,7 @@ const RUNS = 30
 const MOST_RUNS = 1000 // the server keeps no more
 const LONG_ERROR = 180
 
-export async function adapter({ root, params: [id], signal, setTitle }) {
+export async function adapter({ root, params: [id], signal, timeZone, setTitle }) {
   const path = `/adapters/${encodeURIComponent(id)}`
   let current
   let runs = []
@@ -67,6 +67,8 @@ export async function adapter({ root, params: [id], signal, setTitle }) {
     get runs() { return runs },
     get limit() { return limit },
     signal,
+    timeZone,
+    zone: foreignZone(timeZone),
     token: '', // of a receiver, while it is still known here
     saveSettings: async (values) => (await change(`${path}/settings`, values)).settings,
     saveSchedule: (schedule) => change(`${path}/schedule`, schedule),
@@ -89,9 +91,9 @@ export async function adapter({ root, params: [id], signal, setTitle }) {
   const connection = current.connection && connectionPanel(page)
   const settings = current.settings.length > 0 && settingsPanel(page)
   const schedule = !receiver && schedulePanel(page)
-  const period = !receiver && periodPanel(page)
+  const again = !receiver && (current.periods === false ? everythingPanel(page) : periodPanel(page))
   const main = receiver ? addressPanel(page, settings || undefined) : historyPanel(page)
-  const forms = [connection, settings, schedule, period].filter(Boolean)
+  const forms = [connection, settings, schedule, again].filter(Boolean)
   sections = [head, ...forms, main]
   updateAll()
 
@@ -162,9 +164,10 @@ function headPanel(page) {
 /** What to try, where the message alone doesn't say it. */
 function adviceFor(adapter) {
   if (adapter.health === 'stale') {
+    const still = adapter.newestEvent ? 'still ' : '' // it may never have worked
     return isReceiver(adapter)
-      ? 'Check that the device or app still sends to the address below, with the right token.'
-      : 'So the source probably has nothing new to give. Check that the device or app still records, and that this is the right account.'
+      ? `Check that the device or app ${still}sends to the address below, with the right token.`
+      : `So the source probably has nothing ${still && 'new '}to give. Check that the device or app ${still}records, and that this is the right account.`
   }
   if (adapter.health === 'paused') return 'It has what it needs. Switch on its schedule to import again.'
   return ''
@@ -181,25 +184,22 @@ function connectionPanel(page) {
     }
   })
   const missing = h('p', null, `Signing in needs a client ID and secret from ${title}. `, h('a', { href: '#/connections' }, 'Add them'))
-  const refusal = h('p', null, 'Connect again, or run it now if you have done that since then.')
   const all = h('a', { href: '#/connections' }, 'All connections')
   return {
-    element: panel('Connection', status, missing, refusal, h('div', { class: 'buttons' }, connect, all)),
+    element: panel('Connection', status, missing, h('div', { class: 'buttons' }, connect, all)),
     update() {
       const { connection } = page.adapter
-      const { configured, connected } = connection
-      const refused = isSignInRefused(page.adapter)
-      const shown = connectionState(connection, refused)
+      const { configured, connected, refused } = connection
+      const shown = connectionState(connection)
       if (status.dataset.shown !== shown.label) {
         status.dataset.shown = shown.label
         status.replaceChildren(h('span', { class: 'connection-name' }, title), state(shown, shown.tone))
       }
       missing.hidden = configured
-      refusal.hidden = !(connected && refused)
       connect.hidden = !configured
       all.hidden = !configured
-      if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connected ? 'Connect again' : `Connect ${title}`)
-      connect.classList.toggle('primary', !connected || refused)
+      if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connected || refused ? 'Connect again' : `Connect ${title}`)
+      connect.classList.toggle('primary', !connected)
     },
   }
 }
@@ -230,12 +230,12 @@ function makeToken() {
 }
 
 function schedulePanel(page) {
-  const form = scheduleForm({ adapter: page.adapter, save: page.saveSchedule })
+  const form = scheduleForm({ adapter: page.adapter, save: page.saveSchedule, zone: page.zone })
   return { element: panel('Schedule', form.element), unsaved: form.unsaved, update: () => form.update(page.adapter) }
 }
 
 function periodPanel(page) {
-  const today = () => isoDay(new Date())
+  const today = () => isoDay(new Date(), page.zone) // the server decides which days there have been
   const from = h('input', { type: 'date', id: 'period-from', max: today() })
   const to = h('input', { type: 'date', id: 'period-to', max: today() })
   const fields = { from: labelled({ label: 'From', control: from }), to: labelled({ label: 'To', control: to }) }
@@ -246,7 +246,8 @@ function periodPanel(page) {
   }
   const footer = formFooter({ label: 'Import', busyLabel: 'Starting…', primary: false })
   const form = h('form', { class: 'form', novalidate: true },
-    h('p', { class: 'help' }, 'Reads these days again, both included. Nothing is stored twice. Without a last day it goes on to today.'),
+    h('p', { class: 'help' }, 'Reads these days again, both included. Nothing is stored twice. Without a last day it goes on to today.',
+      page.zone && ` The days are those of ${page.zone}, the time zone of the server.`),
     h('div', { class: 'period' }, fields.from.element, fields.to.element),
     footer.element)
 
@@ -274,6 +275,34 @@ function periodPanel(page) {
   })
 
   const element = panel('Import a period', form)
+  return {
+    element,
+    update() { element.hidden = page.adapter.health === 'unconfigured' },
+  }
+}
+
+/** For sources that aren't read by dates: all or nothing. */
+function everythingPanel(page) {
+  const footer = formFooter({ label: 'Read everything again', busyLabel: 'Starting…', primary: false })
+  const form = h('form', { class: 'form' },
+    h('p', { class: 'help' }, 'This source is not read by dates. If something is missing, Correl8 can forget what it has read '
+      + 'and read everything from the beginning. Nothing is stored twice.'),
+    footer.element)
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const sure = await ask({
+      title: `Read everything from ${page.adapter.title} again?`,
+      text: 'It begins from the beginning, which can take long. What is stored already stays.',
+      yes: 'Read again', danger: false,
+    })
+    if (!sure) return
+    await footer.submit(async () => {
+      await startRun(page.adapter, { again: true }, { signal: page.signal })
+      footer.done('Started. See Runs for how it goes.')
+      await page.refresh()
+    })
+  })
+  const element = panel('Everything again', form)
   return {
     element,
     update() { element.hidden = page.adapter.health === 'unconfigured' },

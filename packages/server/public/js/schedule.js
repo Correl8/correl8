@@ -8,8 +8,9 @@ import { exactTime } from './format.js'
  * @param {object} options
  * @param {object} options.adapter details
  * @param {(schedule: {cron: string, enabled: boolean}) => Promise<object>} options.save returns the details
+ * @param {string} options.zone the time zone of the server, if it is another than here
  */
-export function scheduleForm({ adapter, save }) {
+export function scheduleForm({ adapter, save, zone }) {
   let current = adapter
   let shown // the interval before the last change
   let filled = '' // the cron line that was put there by the form, not by the user
@@ -65,7 +66,7 @@ export function scheduleForm({ adapter, save }) {
     suggestion.hidden = !current.suggestedCron || sameCron(toCron(choice()), current.suggestedCron)
     setText(suggestion, `Use the suggested: ${describeCron(current.suggestedCron)}`)
     setWhen(next, current.nextRun)
-    setText(nextExact, current.nextRun ? `(${exactTime(current.nextRun)})` : '')
+    setText(nextExact, current.nextRun ? `(${exactTime(current.nextRun)}${zone && ', your time'})` : '')
     // the server only knows the next run of what is saved
     nextLine.hidden = !current.nextRun || unsaved()
   }
@@ -82,7 +83,7 @@ export function scheduleForm({ adapter, save }) {
     parts.enabled.element,
     h('div', { class: 'schedule' }, parts.every.element, parts.minute.element, parts.day.element, parts.time.element, parts.cron.element),
     suggestion,
-    h('p', { class: 'help' }, 'Times are in the time zone of the server.'),
+    zone ? h('p', { class: 'help' }, `These times are in ${zone}, the time zone of the server.`) : '',
     nextLine,
     footer.element)
 

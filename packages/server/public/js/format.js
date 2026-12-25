@@ -54,6 +54,18 @@ export function clockTime(date, locale) {
   return new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(new Date(date))
 }
 
+/** The time zone of the server if it is another than the browser's, or "". Then its times need a word. */
+export function foreignZone(server, own = new Intl.DateTimeFormat().resolvedOptions().timeZone) {
+  if (!server) return ''
+  try {
+    // "UTC" and "Etc/UTC" are the same: let the browser choose the name for both
+    const name = (timeZone) => new Intl.DateTimeFormat(undefined, { timeZone }).resolvedOptions().timeZone
+    return name(server) === name(own) ? '' : server
+  } catch {
+    return server === own ? '' : server // the browser doesn't know this zone
+  }
+}
+
 export function number(value, locale) {
   return new Intl.NumberFormat(locale).format(value ?? 0)
 }

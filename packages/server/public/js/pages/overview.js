@@ -2,7 +2,7 @@
 import { get } from '../api.js'
 import { arrange, h, icon, setText, setWhen, when } from '../dom.js'
 import { clockTime } from '../format.js'
-import { groupAdapters, healthOf, isReceiver, reasonOf, summarize } from '../health.js'
+import { groupAdapters, healthOf, isReceiver, isRefused, reasonOf, summarize } from '../health.js'
 import { poll } from '../poll.js'
 import { runButton } from '../run-button.js'
 import { pace, watchRuns } from '../runs.js'
@@ -28,7 +28,9 @@ export async function overview({ root, signal, setTitle }) {
     Object.values(groups).map(({ body }) => body))
 
   const load = async () => {
-    adapters = await get('/adapters', { signal })
+    const [list, connections] = await Promise.all([get('/adapters', { signal }), get('/connections', { signal })])
+    // The list doesn't say whether a sign-in was withdrawn or never made
+    adapters = list.map((adapter) => ({ ...adapter, connection: connections.find(({ adapters: ids }) => ids.includes(adapter.id)) }))
     watchRuns(adapters)
     draw()
   }
@@ -81,7 +83,7 @@ function createRow(first, refresh) {
   const running = h('span', { class: 'state tone-running' }, icon('running'), h('span', null, 'Running'))
   const next = when(null)
   const run = runButton(() => adapter, refresh)
-  const setUp = h('a', { class: 'button', href: address }, 'Set up')
+  const setUp = h('a', { class: 'button', href: address })
   const label = (text) => h('span', { class: 'cell-label' }, `${text} `)
   const cell = (name, ...content) => h('td', { role: 'cell', class: `cell-${name}` }, content)
   const newestCell = cell('newest', label('Data'), newest)
@@ -123,7 +125,8 @@ function createRow(first, refresh) {
       run.update()
       run.element.hidden = receiver || adapter.health === 'unconfigured'
       setUp.hidden = adapter.health !== 'unconfigured'
-      setUp.setAttribute('aria-label', `Set up: ${adapter.title}`)
+      setText(setUp, isRefused(adapter) ? 'Connect' : 'Set up')
+      setUp.setAttribute('aria-label', `${setUp.textContent}: ${adapter.title}`)
     },
   }
 }
