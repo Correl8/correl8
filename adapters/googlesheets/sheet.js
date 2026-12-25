@@ -1,0 +1,62 @@
+// Reads a table from a Google sheet, for the adapters that have one: car and water.
+// https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get
+//
+// The whole table is read every time, so corrections to old rows are found too.
+import dayjs from 'dayjs'
+
+const API = 'https://sheets.googleapis.com/v4/spreadsheets'
+
+export const CONNECTION = { provider: 'google', scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'] }
+
+export const settings = (columns) => ({
+  sheetId: {
+    label: 'Sheet ID', required: true,
+    help: 'The long code in the address of the sheet, between /d/ and /edit',
+  },
+  range: {
+    label: 'Range', required: true,
+    help: `The tab and its columns, such as Sheet1!${columns}, headings included`,
+  },
+})
+
+/**
+ * The rows under the headings, up to the first one where the column `needs` is empty.
+ * @param {{headings: number, needs: number, dayOf: (row: Array) => object|undefined}} table
+ * @returns {Promise<{row: Array, day: object}[]>}
+ */
+export async function readTable(ctx, { headings, needs, dayOf }) {
+  const { sheetId, range } = ctx.settings
+  // numbers as numbers, but dates as they are shown in the sheet
+  const query = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' })
+  const { values = [] } = await ctx.api(`${API}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?${query}`)
+  const rows = values.slice(headings)
+  const end = rows.findIndex((row) => [undefined, null, ''].includes(row[needs]))
+  return rows.slice(0, end < 0 ? undefined : end).flatMap((row, i) => {
+    const day = dayOf(row)
+    if (day) return [{ row, day }]
+    ctx.log.warn(`Row ${headings + i + 1} has no valid date, skipped`)
+    return []
+  })
+}
+
+/** Midnight in local time: the ids are made from it. Undefined if there is no such day. */
+export function localDay(year, month, date) {
+  const day = new Date(year, month - 1, date)
+  const exists = day.getFullYear() === year && day.getMonth() === month - 1 && day.getDate() === date
+  return exists ? dayjs(day) : undefined
+}
+
+/** A cell as a number. Without one it is NaN, which is stored as null. */
+export function number(cell) {
+  return parseFloat(String(cell).replace(',', '.'))
+}
+
+/** The ids come from the date. If it repeats, the first one keeps its id, and the others get -2, -3 … */
+export function numberRepeated(events) {
+  const seen = new Map()
+  return events.map((event) => {
+    const count = (seen.get(event.id) ?? 0) + 1
+    seen.set(event.id, count)
+    return count === 1 ? event : { ...event, id: `${event.id}-${count}` }
+  })
+}

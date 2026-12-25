@@ -1,641 +1,205 @@
-const fs = require('fs');
-const {google} = require('googleapis');
-const moment = require('moment');
-const prompt = require('prompt');
-const activityTypes = require('google-fit-activity-types');
+// Google Fit: everything that phones, watches and other apps have saved there, and the sessions (workouts, sleep).
+// https://developers.google.com/fit/rest/v1/reference
+//
+// Google closes this API during 2027, and gives no access to new projects. The sign-in needs a client
+// from a Google Cloud project that has used the API before May 2024.
+import { defineAdapter, HttpError } from 'correl8'
+import dayjs from 'dayjs'
+import { ACTIVITIES } from './activities.js'
 
-const adapter = {};
-
-const MS_IN_DAY = 24 * 60 * 60 * 1000;
-const MAX_DAYS = 1;
-const MAX_SESSION_DAYS = 180;
-const MAX_EVENTS = 100;
+const API = 'https://www.googleapis.com/fitness/v1/users/me'
+const PAGE = 10000 // points
+const SESSIONS = 'sessions'
 const SCOPES = [
-  'https://www.googleapis.com/auth/fitness.activity.read',
-  'https://www.googleapis.com/auth/fitness.blood_glucose.read',
-  'https://www.googleapis.com/auth/fitness.blood_pressure.read',
-  'https://www.googleapis.com/auth/fitness.body.read',
-  'https://www.googleapis.com/auth/fitness.body_temperature.read',
-  'https://www.googleapis.com/auth/fitness.heart_rate.read',
-  'https://www.googleapis.com/auth/fitness.location.read',
-  'https://www.googleapis.com/auth/fitness.nutrition.read',
-  'https://www.googleapis.com/auth/fitness.oxygen_saturation.read',
-  'https://www.googleapis.com/auth/fitness.reproductive_health.read',
-  'https://www.googleapis.com/auth/fitness.sleep.read'
-];
+  'activity', 'blood_glucose', 'blood_pressure', 'body', 'body_temperature', 'heart_rate', 'location', 'nutrition',
+  'oxygen_saturation', 'reproductive_health', 'sleep',
+].map((name) => `https://www.googleapis.com/auth/fitness.${name}.read`)
 
-adapter.sensorName = 'googlefit';
+// Times are in nanoseconds, as strings: they are too big for a number to be exact.
+const toNanos = (date) => BigInt(date.getTime()) * 1_000_000n
+const fromNanos = (nanos) => dayjs(Number(BigInt(nanos) / 1_000_000n))
+const fromMillis = (millis) => (millis ? dayjs(Number(millis)) : undefined)
 
-adapter.types = [
-  {
-    name: 'googlefit-dataset',
-    fields: {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
+/** One measurement. @param {object} point @param {object} source the data source, as Google describes it */
+export function toEvent(point, source) {
+  const { startTimeNanos, endTimeNanos = startTimeNanos } = point
+  const { dataStreamId, dataStreamName, name, type, dataType, device, application } = source
+  const values = valuesOf(point, dataType.field)
+  const { latitude, longitude } = values
+  return {
+    // Rounded to what a number can hold, because the ids have always been so
+    id: `${Number(startTimeNanos)}-${dataStreamId}-${dataType.name}`,
+    start: fromNanos(startTimeNanos),
+    created: fromMillis(point.modifiedTimeMillis),
+    module: dataStreamName,
+    dataset: 'google.fit',
+    original: point,
+    event: {
+      end: fromNanos(endTimeNanos).format(),
+      duration: Number(BigInt(endTimeNanos) - BigInt(startTimeNanos)),
+      provider: providerOf(source),
+    },
+    data: {
+      fit: {
+        ...values,
+        shortName: dataStreamName?.replace(/^(.*?):.*:(.*?)$/, '$1...$2'),
+        point,
+        // Only what tells the sources apart. The rest of the description would be the same millions of times.
+        dataSource: { dataStreamId, dataStreamName, name, type, dataType: { name: dataType.name }, device, application },
       },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "duration": "long",
-        "end": "date",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "start": "date",
-        "timezone": "keyword"
-      },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
-      },
-      "time_slice": {
-        "start_hour": 'long',
-        "id": 'long',
-        "name": 'keyword',
-      },
-      "message": 'text',
-      "fit": {
-        "dataSource": {
-          "dataStreamId": 'keyword',
-          "name": 'keyword',
-          "dataStreamName": 'keyword',
-          "type": 'keyword',
-          "dataType": {
-            "name": 'keyword',
-            "field": {
-              "name": "keyword",
-              "format": "keyword",
-              "optional": "boolean",
-            },
-          },
-          "device": {
-            "uid": 'keyword',
-            "type": 'keyword',
-            "version": 'keyword',
-            "model": 'keyword',
-            "manufacturer": 'keyword',
-          },
-          "application": {
-            "detailsUrl": 'keyword',
-            "name": 'keyword',
-            "packageName": 'keyword',
-            "version": 'keyword'
-          },
-          "dataQualityStandard": 'keyword',
-          'minStartTimeNs': 'long',
-          'maxEndTimeNs': 'long',
-        },
-        "point": {
-          'startTimeNanos': 'long',
-          'endTimeNanos': 'long',
-          'originDataSourceId': 'keyword',
-          'modifiedTimeMillis': 'long',
-          "rawTimestampNanos": 'long',
-          "computationTimeMillis": 'long',
-        },
-        'accuracy': 'float',
-        'activityId': 'integer',
-        'activity': 'keyword',
-        'altitude': 'float',
-        'bpm': 'float',
-        'calories': 'float',
-        'confidence': 'float',
-        'dataSourceId': 'keyword',
-        'distance': 'float',
-        'grams': 'float',
-        'height': 'float',
-        'IU': 'float',
-        'latitude': 'float',
-        'longitude': 'float',
-        'manEndTimeNs': 'long',
-        'rpm': 'float',
-        'resistance': 'float',
-        'speed': 'float',
-        'steps': 'float',
-        'timestamp': 'date',
-        'watts': 'float',
-        'weight': 'float'
-      },
-      'position': {
-        "geo": {
-          "location":  'geo_point',
-        },
-      },
+      ...(Number.isFinite(latitude) && Number.isFinite(longitude) && {
+        position: { geo: { location: `${latitude},${longitude}` } },
+      }),
+    },
+  }
+}
+
+/** The values of a point come without names, in the order of the fields of the data type. */
+function valuesOf(point, fields = []) {
+  const values = {}
+  fields.forEach(({ name }, i) => {
+    const value = point.value?.[i]
+    if (!value) return
+    values[name] = plain(value)
+    if (name === 'activity') {
+      values.activityId = value.intVal
+      values.activity = ACTIVITIES[value.intVal] ?? values.activity
     }
+  })
+  return values
+}
+
+function plain({ stringVal, fpVal, intVal, mapVal }) {
+  const map = mapVal?.map(({ key, value }) => ({ [key]: value?.fpVal }))
+  return stringVal || (fpVal ?? intVal ?? (map?.length ? map : null))
+}
+
+/** A workout, a night's sleep … */
+export function sessionEvent({ application, ...session }) {
+  return {
+    id: session.id,
+    start: fromMillis(session.startTimeMillis),
+    end: fromMillis(session.endTimeMillis),
+    created: fromMillis(session.modifiedTimeMillis),
+    module: 'sessions',
+    dataset: 'google.fit',
+    original: session,
+    event: { provider: providerOf({ application }) },
+    data: {
+      fit: { activity: ACTIVITIES[session.activityType], activityId: session.activityType, session, application },
+    },
+  }
+}
+
+function providerOf({ device, application }) {
+  const parts = [
+    device?.manufacturer, device?.model, device?.version,
+    application?.packageName || application?.name, application?.version,
+  ]
+  return parts.filter(Boolean).join('.') || undefined
+}
+
+const APPLICATION = { detailsUrl: 'keyword', name: 'keyword', packageName: 'keyword', version: 'keyword' }
+const POSITION = { geo: { location: 'geo_point' } }
+
+export default defineAdapter({
+  id: 'googlefit',
+  title: 'Google Fit',
+  description: 'Steps, heart rate, activities, sleep, places and whatever else has been saved in Google Fit',
+  connection: { provider: 'google', scopes: SCOPES },
+  indices: {
+    'googlefit-dataset': {
+      fit: {
+        dataSource: {
+          dataStreamId: 'keyword', dataStreamName: 'keyword', name: 'keyword', type: 'keyword', dataType: { name: 'keyword' },
+          device: { uid: 'keyword', type: 'keyword', version: 'keyword', model: 'keyword', manufacturer: 'keyword' },
+          application: APPLICATION,
+        },
+        point: {
+          startTimeNanos: 'long', endTimeNanos: 'long', originDataSourceId: 'keyword', dataTypeName: 'keyword',
+          modifiedTimeMillis: 'long', rawTimestampNanos: 'long', computationTimeMillis: 'long',
+          value: { intVal: 'long', fpVal: 'double', stringVal: 'keyword' },
+        },
+        shortName: 'keyword', activityId: 'integer', activity: 'keyword',
+        ...Object.fromEntries([
+          'accuracy', 'altitude', 'average', 'bpm', 'calories', 'confidence', 'distance', 'grams', 'height', 'intensity', 'IU',
+          'latitude', 'longitude', 'max', 'min', 'percentage', 'resistance', 'rpm', 'speed', 'steps', 'volume', 'watts', 'weight',
+        ].map((name) => [name, 'float'])),
+      },
+      position: POSITION,
+    },
+    'googlefit-session': {
+      fit: {
+        application: APPLICATION,
+        activity: 'keyword', activityId: 'integer',
+        session: {
+          id: 'keyword', name: 'text', description: 'text', activityType: 'long',
+          startTimeMillis: 'long', endTimeMillis: 'long', modifiedTimeMillis: 'long',
+        },
+      },
+      position: POSITION,
+    },
   },
-  {
-    name: 'googlefit-session',
-    fields: {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
-      },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "duration": "long",
-        "end": "date",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "start": "date",
-        "timezone": "keyword"
-      },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
-      },
-      "time_slice": {
-        "start_hour": 'long',
-        "id": 'long',
-        "name": 'keyword',
-      },
-      "message": 'text',
-      "fit": {
-        "application": {
-          "detailsUrl": 'keyword',
-          "name": 'keyword',
-          "packageName": 'keyword',
-          "version": 'keyword'
-        },
-        "activity": 'keyword',
-        "activityId": 'integer',
-        "session": {
-          "id": 'keyword',
-          "name": 'text',
-          "description": 'text',
-          "activityType": 'long',
-          "endTimeMillis": 'long',
-          "startTimeMillis": 'long',
-          "modifiedTimeMillis": 'long',
-        }
-      },
-      'position': {
-        "geo": {
-          "location":  'geo_point',
-        },
-      },
-    }
-  }
-];
 
-adapter.promptProps = {
-  properties: {
-    authconfig: {
-      description: 'Configuration file'.magenta,
-      default: 'client_secret.json'
-    }
-  }
-};
+  // Each data source has its own progress: one may have been silent for years when another is full.
+  async streams(ctx) {
+    const { dataSource = [] } = await ctx.api(`${API}/dataSources`)
+    return [
+      { key: SESSIONS, title: 'Sessions' },
+      ...dataSource.map((source) => ({
+        key: source.dataStreamId, title: [source.dataType.name, providerOf(source)].filter(Boolean).join(', '), source,
+      })),
+    ]
+  },
+  resume: ({ key }) => (key === SESSIONS
+    ? { index: 'googlefit-session' }
+    : { index: 'googlefit-dataset', filter: { 'fit.dataSource.dataStreamId': key } }),
+  // An empty window costs one request, so they are long. A point or session that is under way when a
+  // window ends is found with the overlap, and so is what a watch sends a day or two late.
+  window: { size: '90d', overlap: '3d', start: '2014-10-01', perRun: 60 },
+  schedule: '20 */3 * * *',
+  staleAfter: '14d',
+  timeout: '30m',
 
-adapter.storeConfig = (c8, result) => {
-  let conf = result;
-  fs.readFile(result.authconfig, (err, content) => {
-    if (err) {
-      console.log('Error loading client secret file: ' + err);
-      return;
-    }
-    Object.assign(conf, JSON.parse(content));
-    // console.log(conf);
-    const auth = google.auth;
-    const clientSecret = conf.installed.client_secret;
-    const clientId = conf.installed.client_id;
-    const redirectUrl = conf.installed.redirect_uris[0];
-    const oauth2Client = new auth.OAuth2(clientId, clientSecret, redirectUrl);
-    const authUrl = oauth2Client.generateAuthUrl({
-      access_type: 'offline',
-      scope: SCOPES
-    });
-    console.log('Authorize this app by visiting this url\n', authUrl, '\n\n');
-    prompt.start();
-    prompt.message = '';
-    let promptProps = {
-      properties: {
-        code: {
-          description: 'Enter the code shown on page'.magenta
-        },
-      }
-    }
-    prompt.get(promptProps, (err, result) => {
-      if (err) {
-        console.trace(err);
-      }
-      else {
-        oauth2Client.getToken(result.code, async (err, token) => {
-          if (err) {
-            console.log('Error while trying to retrieve access token', err);
-            return;
-          }
-          conf.credentials = token;
-          await c8.config(conf);
-          console.log('Access credentials saved.');
-          c8.release();
-          process.exit;
-        });
-      }
-    });
-  });
+  import: (ctx) => (ctx.stream.key === SESSIONS ? importSessions(ctx) : importSource(ctx)),
+})
+
+async function importSessions(ctx) {
+  // With both times given, this is the whole answer. Its nextPageToken is for asking about later changes.
+  const query = new URLSearchParams({ startTime: ctx.from.toISOString(), endTime: ctx.to.toISOString() })
+  const { session = [] } = await ctx.api(`${API}/sessions?${query}`)
+  await ctx.index('googlefit-session', session.map(sessionEvent))
 }
 
-adapter.importData = (c8, conf, opts) => {
-  return new Promise(async (fulfill, reject) => {
-    const clientSecret = conf.installed.client_secret;
-    const clientId = conf.installed.client_id;
-    let redirectUrl = conf.installed.redirect_uris[0];
-    const auth = google.auth;
-    opts.oauth2Client = new auth.OAuth2(clientId, clientSecret, redirectUrl);
-    opts.oauth2Client.credentials = conf.credentials;
-    const datasetResult = await importDatasets(c8, conf, opts);
-    const sessionsResult = await importSessions(c8, conf, opts);
-    fulfill(datasetResult + '\n' + sessionsResult);
-  });
-}
-
-importDatasets = async (c8, conf, opts) => {
-  let firstDate = new Date();
-  firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
-  let lastDate = opts.lastDate || new Date();
-  let response = await c8.type(adapter.types[0].name).search({
-    _source: ['@timestamp'],
-    size: 1,
-    sort: [{'@timestamp': 'desc'}],
-  });
-  const resp = c8.trimResults(response);
-  if (opts.firstDate) {
-    firstDate = opts.firstDate;
-    console.log('Setting first time to ' + firstDate);
-  }
-  else if (resp && resp["@timestamp"]) {
-    let d = new Date(resp["@timestamp"]);
-    // firstDate = new Date(d.getTime() + 1);
-    firstDate = d;
-    console.log('Setting first time to ' + firstDate);
-  }
-  else {
-    firstDate = new Date(2014, 10, 14); // Google Fit Launch Date
-    firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
-    console.warn('No previously indexed data, setting first time to ' + firstDate);
-  }
-  if (lastDate.getTime() >= (firstDate.getTime() + (MS_IN_DAY * MAX_DAYS))) {
-    lastDate.setTime(firstDate.getTime() + (MS_IN_DAY * MAX_DAYS) - 1);
-    console.warn('Max time range ' + MAX_DAYS + ' days, setting end time to ' + lastDate);
-  }
-  const fit = google.fitness('v1');
-  const fitData = await fit.users.dataSources.list({auth: opts.oauth2Client, userId: 'me'});
-  // console.log(fitData);
-  for (var i=0; i<fitData.data.dataSource.length; i++) {
-    let ds = fitData.data.dataSource[i];
-    let device = ds.device;
-    let app = ds.application;
-    let dqs = ds.dataQualityStandard;
-    let dType = ds.dataType;
-    let datasetId = (firstDate.getTime() * 1000000).toString() + '-' +
-      (((lastDate.getTime() + 1) * 1000000)-1).toString(); // don't miss a ns
-    let params = {
-      auth: opts.oauth2Client,
-      userId: 'me',
-      dataSourceId: ds.dataStreamId,
-      datasetId: datasetId
-    }
-    
-    const providerAttrs = [];
-    if (device) {
-      if (device.manufacturer) {
-        providerAttrs.push(device.manufacturer);
-      }
-      if (device.model) {
-        providerAttrs.push(device.model);
-      }
-      if (device.version) {
-        providerAttrs.push(device.version);
-      }
-    }
-    if (app) {
-      if (app.packageName) {
-        providerAttrs.push(app.packageName);
-      }
-      else if (app.name) {
-        providerAttrs.push(app.name);
-      }
-      if (app.version) {
-        providerAttrs.push(app.version);
-      }
-    }
-    
-    // console.log(params);
-    const subresp = await fit.users.dataSources.datasets.get(params);
-    // console.log(subresp);
-    if (subresp && subresp.data && subresp.data.point && subresp.data.point.length > 0) {
-      let points = subresp.data.point;
-      // console.log(points);
-      console.log(points.length + ' points of ' + providerAttrs.join('.'));
-      let bulk = [];
-      for (var j=0; j<points.length; j++) {
-        let item = points[j];
-        let st = parseInt(item.startTimeNanos);
-        let et = parseInt(item.endTimeNanos);
-        let id = [st, ds.dataStreamId, dType.name].join('-');
-        let start = moment(st/1E6);
-        let end = moment(et/1E6);
-        let values = {
-          "@timestamp": start.format(),
-          "ecs": {
-            "version": "1.6.0"
-          },
-          "event": {
-            "created": subresp.data.modifiedTimeMillis || subresp.data.computationTimeMillis,
-            "dataset": "google.fit",
-            "ingested": new Date(),
-            "kind": "event",
-            "module": ds.dataStreamName,
-            "original": JSON.stringify(item),
-            "start": start.format(),
-            "end": end.format(),
-            "duration": (et - st)
-          },
-          "time_slice": time2slice(start),
-          "date_details": {
-            "year": start.format('YYYY'),
-            "month": {
-              "number": start.format('M'),
-              "name": start.format('MMMM'),
-            },
-            "week_number": start.format('W'),
-            "day_of_year": start.format('DDD'),
-            "day_of_month": start.format('D'),
-            "day_of_week": {
-              "number": start.format('d'),
-              "name": start.format('dddd'),
-            }
-          },
-          "fit": {
-          }
-        };
-        if (providerAttrs.length) {
-          values.event.provider = providerAttrs.join('.');;
-        }
-        let ll = [];
-        for (var k=0; k<dType.field.length; k++) {
-          if (!item.value[k] || item.value[k] === 0) {
-            continue;
-          }
-          values.fit[dType.field[k].name] = getValue(item.value[k]);
-          if (dType.field[k].name == 'activity') {
-            values.fit['activityId'] = item.value[k].intVal;
-            let activity = activityTypes[item.value[k].intVal];
-            if (activity) {
-              values.fit.activity = activity;
-            }
-          }
-          else if (dType.field[k].name == 'latitude') {
-            ll[0] = item.value[k].fpVal;
-          }
-          else if (dType.field[k].name == 'longitude') {
-            ll[1] = item.value[k].fpVal;
-          }
-        }
-        if (ds.dataStreamName) {
-          values.fit.shortName = ds.dataStreamName.replace(/^(.*?)\:.*\:(.*?)$/,'$1...$2');
-        }
-        values.fit.point = item;
-        values.fit.dataSource = ds;
-        values.fit.dataSource.minStartTimeNs = subresp.data.minStartTimeNs;
-        values.fit.dataSource.maxEndTimeNs = subresp.data.maxEndTimeNs;
-        values.fit.dataSource.dataSourceId = subresp.data.dataSourceId;
-        values.fit.dataSource.minStartTimeNs = subresp.data.minStartTimeNs;
-        if (ll.length == 2) {
-          values.position = {
-            geo: ll.join(',')
-          };
-        }
-        // console.log(JSON.stringify(values, null, 4));
-        // console.log('%s: %d', dsName, j+1);
-        bulk.push({index: {_index: c8._index, _id: id}});
-        bulk.push(values);
-      }
-      // console.log(JSON.stringify(bulk, null, 2));
-      if (bulk.length > 0) {
-        let result = await c8.bulk(bulk);
-        if (result.errors) {
-          let messages = [];
-          for (var k=0; k<result.items.length; k++) {
-            if (result.items[k].index.error) {
-              messages.push(k + ': ' + result.items[k].index.error.reason);
-            }
-          }
-          console.error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n '));
-        }
-        // console.log('Indexed ' + result.items.length + ' documents in ' + result.took + ' ms.');
-      }
-      else {
-        console.log('No data available');
-      }
-    }
-    else {
-      // let sd = new Date(subresp.data.minStartTimeNs/1E6);
-      // let ed = new Date(subresp.data.maxEndTimeNs/1E6);
-      // console.log('No data between ' + sd.toISOString() + ' and ' + ed.toISOString());
-    }
-  }
-  return 'Checked ' + fitData.data.dataSource.length + ' data sources.'
-}
-
-importSessions = async (c8, conf, opts) => {
-  let firstDate = new Date();
-  firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
-  let lastDate = opts.lastDate || new Date();
-  let response = await c8.type(adapter.types[1].name).search({
-    _source: ['@timestamp'],
-    size: 1,
-    sort: [{'@timestamp': 'desc'}],
-  });
-  const resp = c8.trimResults(response);
-  if (opts.firstDate) {
-    firstDate = opts.firstDate;
-    console.log('Setting first time to ' + firstDate);
-  }
-  else if (resp && resp["@timestamp"]) {
-    let d = new Date(resp["@timestamp"]);
-    // firstDate = new Date(d.getTime() + 1);
-    firstDate = d;
-    console.log('Setting first time to ' + firstDate);
-  }
-  else {
-    firstDate = new Date(2014, 10, 14); // Google Fit Launch Date
-    console.warn('No previously indexed data, setting first time to ' + firstDate);
-  }
-  if (lastDate.getTime() >= (firstDate.getTime() + (MS_IN_DAY * MAX_SESSION_DAYS))) {
-    lastDate.setTime(firstDate.getTime() + (MS_IN_DAY * MAX_SESSION_DAYS) - 1);
-    console.warn('Max time range ' + MAX_SESSION_DAYS + ' days, setting end time to ' + lastDate);
-  }
-  const sessionOpts = {
-    auth: opts.oauth2Client,
-    userId: 'me'
-  };
-  
-  sessionOpts.endTime = moment(lastDate).utc().format('YYYY-MM-DDTHH:mm:ssZ');
-  if (firstDate) {
-    sessionOpts.startTime = moment(firstDate).utc().format('YYYY-MM-DDTHH:mm:ssZ');
-  }
-  const fit = google.fitness('v1');
-  // console.log(sessionOpts);
-  const fitData = await fit.users.sessions.list(sessionOpts);
-  let bulk = [];
-  for (var i=0; i<fitData.data.session.length; i++) {
-    const session = fitData.data.session[i]; 
-    const app = Object.assign({}, session.application);
-    providerAttrs = [];
-    if (app) {
-      if (app.packageName) {
-        providerAttrs.push(app.packageName);
-      }
-      else if (app.name) {
-        providerAttrs.push(app.name);
-      }
-      if (app.version) {
-        providerAttrs.push(app.version);
-      }
-    }
-    console.log('Session ' + i + '/' + fitData.data.session.length + ': ' + providerAttrs.join('.'))
-    delete(session.application);
-    // console.log(session);
-    // return "In progress...";
-    const type = session.activityType;
-    const id = session.id;
-    const start = moment(parseInt(session.startTimeMillis));
-    const end = moment(parseInt(session.endTimeMillis));
-    let values = {
-      "@timestamp": start.format(),
-      "ecs": {
-        "version": "1.6.0"
-      },
-      "event": {
-        "created": session.modifiedTimeMillis,
-        "dataset": "google.fit",
-        "ingested": new Date(),
-        "kind": "event",
-        "module": "sessions",
-        "original": JSON.stringify(session),
-        "start": start.format(),
-        "end": end.format(),
-        "duration": (session.endTimeMillis - session.startTimeMillis) * 1E6
-      },
-      "time_slice": time2slice(start),
-      "date_details": {
-        "year": start.format('YYYY'),
-        "month": {
-          "number": start.format('M'),
-          "name": start.format('MMMM'),
-        },
-        "week_number": start.format('W'),
-        "day_of_year": start.format('DDD'),
-        "day_of_month": start.format('D'),
-        "day_of_week": {
-          "number": start.format('d'),
-          "name": start.format('dddd'),
-        }
-      },
-      "fit": {
-        activity: activityTypes[type],
-        activityId: type,
-        session: session,
-        application: app,
-      }
-    };
-    if (providerAttrs.length) {
-      values.event.provider = providerAttrs.join('.');;
-    }
-    bulk.push({index: {_index: c8._index, _id: id}});
-    bulk.push(values);
-  }
-  // console.log(JSON.stringify(bulk, null, 2));
-  // return "in progress...";
-  if (bulk.length > 0) {
-    let result = await c8.bulk(bulk);
-    if (result.errors) {
-      let messages = [];
-      for (var k=0; k<result.items.length; k++) {
-        if (result.items[k].index.error) {
-          messages.push(k + ': ' + result.items[k].index.error.reason);
-        }
-      }
-      console.error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n '));
-      return messages.length + ' errors in sessions';
-    }
-    return 'Indexed ' + (bulk.length/2) + ' sessions in ' + result.took + ' ms.';
-  }
-  else {
-    return 'No sessions available';
+/** The points of one data source. If Google doesn't let us read it, that period is tried again on later runs. */
+async function importSource(ctx) {
+  const { unread } = ctx.state.get() ?? {}
+  try {
+    if (unread) await importPoints(ctx, new Date(unread.from), new Date(unread.to))
+    await importPoints(ctx, ctx.from, ctx.to)
+    if (unread) ctx.state.set({})
+  } catch (error) {
+    if (!isUnreadable(error)) throw error
+    ctx.log[unread ? 'info' : 'warn'](`${ctx.stream.title}: can't be read (${error.status}), skipped`)
+    const times = [ctx.from.toISOString(), ctx.to.toISOString(), ...(unread ? [unread.from, unread.to] : [])].sort()
+    ctx.state.set({ unread: { from: times[0], to: times.at(-1) } })
   }
 }
 
-function getValue(obj) {
-    // what about string types?
-    if (obj.stringVal || obj.stringVal === 0) {
-	return obj.stringVal;
-    }
-    if (obj.fpVal || obj.fpVal === 0) {
-	return obj.fpVal;
-    }
-    if (obj.intVal || obj.intVal === 0) {
-	return obj.intVal;
-    }
-    if (obj.mapVal) {
-      let values = [];
-      for (var i=0; i<obj.mapVal.length; i++) {
-	let tmp = {};
-	tmp[obj.mapVal[i].key] = obj.mapVal[i].value.fpVal;
-	values.push(tmp);
-      }
-      if (values.length) {
-	return values;
-      }
-    }
-    if (obj.value || obj.value === 0) {
-	return obj.value;
-    }
-  // console.trace(obj);
-  return null;
-}
-  
-function time2slice(t) {
-  // creates a time_slice from a moment object
-  let time_slice = {};
-  let hour = t.format('H');
-  let minute = (5 * Math.floor(t.format('m') / 5 )) % 60;
-  time_slice.name = [hour, minute].join(':');
-  if (minute == 5) {
-    time_slice.name = [hour, '0' + minute].join(':');
-  }
-  else if (minute == 0) {
-    time_slice.name += '0';
-  }
-  let idTime = parseInt(hour) + parseInt(minute)/60;
-  time_slice.id = Math.round((idTime + (idTime >= 4 ? -4 : 20)) * 12);
-  return time_slice;
+// Google also answers 403 to too many requests, but that passes.
+function isUnreadable(error) {
+  if (!(error instanceof HttpError)) return false
+  return error.status === 404 || (error.status === 403 && !/rateLimit|dailyLimit|quota/i.test(error.body))
 }
 
-module.exports = adapter;
+async function importPoints(ctx, from, to) {
+  const { source } = ctx.stream
+  const url = `${API}/dataSources/${encodeURIComponent(source.dataStreamId)}/datasets/${toNanos(from)}-${toNanos(to)}`
+  let pageToken
+  do {
+    const page = await ctx.api(`${url}?${new URLSearchParams({ limit: PAGE, ...(pageToken && { pageToken }) })}`)
+    const points = (page.point ?? []).filter((point) => point.startTimeNanos)
+    await ctx.index('googlefit-dataset', points.map((point) => toEvent(point, source)))
+    pageToken = page.nextPageToken
+  } while (pageToken)
+}
