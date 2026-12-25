@@ -1,7 +1,7 @@
 // const zlib = require('node:zlib');
 // const { gunzip } = require('node:zlib');
 // const { Readable } = require("node:stream")
-// const fs = require('node:fs');
+const fs = require('node:fs');
 // const {parse} = require('csv-parse');
 const JSONstat = require('jsonstat-toolkit')
 
