@@ -19,8 +19,10 @@ export function createHttp({
   fetch = globalThis.fetch, signal, attempts = 4, timeout = 60_000, delay = 1000, longestWait = 120_000, log,
 } = {}) {
   /** Like fetch. Returns the last response, whatever its status. */
-  async function request(url, init = {}) {
+  async function request(address, init = {}) {
+    const { url, authorization } = splitLogin(address)
     const headers = new Headers(init.headers)
+    if (authorization && !headers.has('authorization')) headers.set('authorization', authorization)
     if (!headers.has('user-agent')) headers.set('user-agent', USER_AGENT)
     const outer = [signal, init.signal].filter(Boolean)
 
@@ -49,7 +51,7 @@ export function createHttp({
   async function json(url, init) {
     const response = await request(url, init)
     const text = await response.text()
-    if (!response.ok) throw new HttpError(response.status, String(url), text)
+    if (!response.ok) throw new HttpError(response.status, splitLogin(url).url, text)
     if (!text) return undefined
     try {
       return JSON.parse(text)
@@ -59,6 +61,16 @@ export function createHttp({
   }
 
   return { fetch: request, json }
+}
+
+/** Takes user:password@ out of an address: fetch refuses it there, and would show it in the error. */
+function splitLogin(address) {
+  const url = new URL(address)
+  if (!url.username && !url.password) return { url: url.href }
+  const login = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`
+  url.username = ''
+  url.password = ''
+  return { url: url.href, authorization: `Basic ${Buffer.from(login).toString('base64')}` }
 }
 
 function retryAfter(response) {

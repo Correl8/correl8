@@ -31,7 +31,10 @@ export default defineAdapter({
   title: 'TrackTime',
   description: 'A diary of time use: activities, places and company',
   settings: {
-    url: { type: 'url', label: 'TrackTime address', required: true, help: 'The address that gives the entries as JSON' },
+    url: {
+      type: 'url', label: 'TrackTime address', secret: true, required: true,
+      help: 'The address that gives the entries as JSON. If it needs a login: https://user:password@…',
+    },
   },
   indices: {
     tracktime: {

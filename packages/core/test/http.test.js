@@ -34,6 +34,17 @@ test('other errors are not repeated, and their message has no query string', asy
   assert.equal(source.requests.length, 1)
 })
 
+test('a login in the address goes into a header, and never into an error', async () => {
+  const address = 'https://me:p%40ss@api.example.com/data?a=1'
+  const source = fakeFetch([{ url: 'https://api.example.com/data?a=1', body: { ok: 1 }, times: 1 }, { url: 'https://api.example.com/data?a=1', status: 401, body: {} }])
+  const http = createHttp({ fetch: source.fetch, delay: 1, attempts: 1 })
+  assert.deepEqual(await http.json(address), { ok: 1 })
+  assert.equal(source.requests[0].headers.get('authorization'), `Basic ${Buffer.from('me:p@ss').toString('base64')}`)
+  await assert.rejects(http.json(address), { message: '401 from https://api.example.com/data' })
+  const down = createHttp({ fetch: async (url) => { throw new TypeError(`Failed to parse ${url}`) }, delay: 1, attempts: 1 })
+  await assert.rejects(down.json(address), (e) => !/me:|p%40ss|p@ss/.test(e.message + e.cause.message))
+})
+
 test('a network that is down is tried again, then reported with its cause', async () => {
   let calls = 0
   const http = createHttp({ fetch: async () => { calls++; throw new TypeError('fetch failed') }, delay: 1, attempts: 3 })
