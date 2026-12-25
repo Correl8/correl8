@@ -1,0 +1,214 @@
+// Sign-in with OAuth 2. One connection per provider, shared by all adapters that use it.
+import crypto from 'node:crypto'
+import { ConnectError, SettingsError } from './errors.js'
+import { createHttp } from './http.js'
+
+const SIGNIN_TTL = 15 * 60e3
+const REFRESH_LOCK_TTL = 60e3
+const EXPIRY_MARGIN = 2 * 60e3 // a token this close to its end may expire on the way
+
+/** What every provider needs, whoever it is. */
+export const CLIENT_SETTINGS = Object.freeze({
+  clientId: { type: 'string', label: 'Client ID', required: true },
+  clientSecret: { type: 'string', label: 'Client secret', required: true, secret: true },
+})
+
+export const ownerOf = (provider) => `@${provider}`
+
+export class Connections {
+  #store
+  #providers
+  #redirectUri
+  #http
+  #log
+
+  /**
+   * @param {object} options
+   * @param {import('./store.js').Store} options.store
+   * @param {Record<string, object>} options.providers see providers.js
+   * @param {string} options.redirectUri the public address of /authcallback
+   * @param {typeof fetch} [options.fetch]
+   * @param {import('./log.js').Logger} [options.log]
+   */
+  constructor({ store, providers, redirectUri, fetch, log, delay }) {
+    this.#store = store
+    this.#providers = providers
+    this.#redirectUri = redirectUri
+    this.#log = log
+    // A refresh is sent only once: the provider may have rotated the token before the answer was lost.
+    this.#http = createHttp({ fetch, attempts: 1, timeout: 30_000, delay })
+  }
+
+  #provider(id) {
+    const provider = this.#providers[id]
+    if (!provider) throw new SettingsError(`Unknown connection "${id}"`)
+    return provider
+  }
+
+  #client(id) {
+    const { clientId, clientSecret } = this.#store.settings(ownerOf(id))
+    if (!clientId || !clientSecret) {
+      throw new SettingsError(`${this.#provider(id).title}: the client ID and secret are missing`)
+    }
+    this.#log?.hide(clientSecret)
+    return { clientId, clientSecret }
+  }
+
+  /** @returns {{title: string, configured: boolean, connected: boolean, scopes: string[]}} */
+  status(id, wanted = []) {
+    const { title } = this.#provider(id)
+    const { clientId, clientSecret } = this.#store.settings(ownerOf(id))
+    const tokens = this.#store.tokens(id)
+    return {
+      title,
+      configured: Boolean(clientId && clientSecret),
+      connected: Boolean(tokens?.refreshToken || tokens?.accessToken) && !missingScopes(tokens, wanted).length,
+      scopes: tokens?.scopes ?? [],
+    }
+  }
+
+  /** The address where the user gives permission. Permissions given before are asked for again. */
+  authorizeUrl(id, scopes, returnTo) {
+    const provider = this.#provider(id)
+    const { clientId } = this.#client(id)
+    const state = crypto.randomBytes(24).toString('base64url')
+    const all = [...new Set([...(this.#store.tokens(id)?.scopes ?? []), ...scopes])]
+    this.#store.saveSignin(state, { provider: id, scopes: all, returnTo }, SIGNIN_TTL)
+    const url = new URL(provider.authorizeUrl)
+    url.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: this.#redirectUri,
+      scope: all.join(provider.scopeSeparator ?? ' '),
+      state,
+      ...provider.authorizeParams,
+    })
+    return url.href
+  }
+
+  /**
+   * Finishes a sign-in with the address the provider sent the browser to.
+   * @returns {Promise<{provider: string, returnTo?: string}>}
+   */
+  async handleCallback(address) {
+    const params = new URL(address, this.#redirectUri).searchParams
+    const signin = this.#store.takeSignin(params.get('state') ?? '')
+    if (!signin) throw new ConnectError('This sign-in is unknown or too old. Start it again.')
+    const { title } = this.#provider(signin.provider)
+    if (params.has('error')) {
+      throw new ConnectError(`${title} refused the sign-in: ${params.get('error_description') ?? params.get('error')}`)
+    }
+    const code = params.get('code')
+    if (!code) throw new ConnectError(`${title} sent no code`)
+    const tokens = await this.#requestTokens(signin.provider, {
+      grant_type: 'authorization_code', code, redirect_uri: this.#redirectUri,
+    })
+    this.#store.saveTokens(signin.provider, { scopes: signin.scopes, ...tokens })
+    return { provider: signin.provider, returnTo: signin.returnTo }
+  }
+
+  /** Does this answer mean that the access token isn't accepted? */
+  isRefused(id, status, body) {
+    const { refuses } = this.#provider(id)
+    return refuses ? refuses(status, body) : status === 401
+  }
+
+  disconnect(id) {
+    this.#provider(id)
+    this.#store.deleteTokens(id)
+  }
+
+  /**
+   * A valid access token.
+   * @param {string} id
+   * @param {string[]} [scopes] fail if the user hasn't given these
+   * @param {{rejected?: string, signal?: AbortSignal}} [options] rejected: a token the source refused
+   */
+  async accessToken(id, scopes = [], { rejected, signal } = {}) {
+    const { title } = this.#provider(id)
+    const usable = () => {
+      const tokens = this.#store.tokens(id)
+      if (!tokens) throw new ConnectError(`${title} isn't connected`)
+      const missing = missingScopes(tokens, scopes)
+      if (missing.length) throw new ConnectError(`${title} has to be connected again to allow ${missing.join(', ')}`)
+      this.#log?.hide(tokens.accessToken, tokens.refreshToken)
+      const fresh = tokens.accessToken && tokens.accessToken !== rejected &&
+        (!tokens.expires || tokens.expires - EXPIRY_MARGIN > this.#store.now())
+      return { tokens, fresh }
+    }
+
+    const first = usable()
+    if (first.fresh) return first.tokens.accessToken
+
+    const lock = await this.#store.waitForLock(`refresh/${id}`, REFRESH_LOCK_TTL, { signal })
+    try {
+      const { tokens, fresh } = usable() // somebody else may have refreshed it while we waited
+      if (fresh) return tokens.accessToken
+      if (!tokens.refreshToken) throw new ConnectError(`The sign-in to ${title} has expired. Connect it again.`)
+      const renewed = await this.#requestTokens(id, { grant_type: 'refresh_token', refresh_token: tokens.refreshToken })
+      // Saved before anybody uses it: the old refresh token may already be dead.
+      this.#store.saveTokens(id, { ...tokens, ...renewed })
+      return renewed.accessToken
+    } finally {
+      lock.release()
+    }
+  }
+
+  async #requestTokens(id, grant) {
+    const provider = this.#provider(id)
+    const client = this.#client(id)
+    const fields = { ...grant, ...provider.tokenParams }
+    const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }
+    if (provider.clientAuth === 'basic') {
+      headers.authorization = `Basic ${Buffer.from(`${client.clientId}:${client.clientSecret}`).toString('base64')}`
+      fields.client_id = client.clientId
+    } else {
+      fields.client_id = client.clientId
+      fields.client_secret = client.clientSecret
+    }
+    const response = await this.#http.fetch(provider.tokenUrl, {
+      method: 'POST', headers, body: new URLSearchParams(fields),
+    })
+    const text = await response.text()
+    let answer
+    try {
+      answer = JSON.parse(text)
+    } catch {
+      throw new Error(`${provider.title} answered a sign-in request with status ${response.status} and no JSON`)
+    }
+    const { error, body } = provider.readTokens ? provider.readTokens(answer, response.status) : standard(answer, response)
+    if (error) {
+      // Only an answer that says so means the permission is gone. Anything else may pass by itself.
+      const gone = /invalid_grant|invalid_token/.test(error) || (provider.isRevoked?.(answer) ?? false)
+      if (gone && grant.grant_type === 'refresh_token') {
+        throw new ConnectError(`${provider.title} no longer accepts the sign-in (${error}). Connect it again.`)
+      }
+      throw new Error(`${provider.title} refused the sign-in request: ${error}`)
+    }
+    if (!body?.access_token) throw new Error(`${provider.title} sent no access token`)
+    this.#log?.hide(body.access_token, body.refresh_token)
+    return {
+      accessToken: body.access_token,
+      ...(body.refresh_token && { refreshToken: body.refresh_token }), // Google sends it only the first time
+      expires: body.expires_in ? this.#store.now() + Number(body.expires_in) * 1000 : null,
+      ...grantedScopes(body.scope),
+    }
+  }
+}
+
+function standard(answer, response) {
+  if (response.ok && !answer.error) return { body: answer }
+  const code = typeof answer.error === 'string' ? answer.error : answer.error?.message
+  return { error: [code ?? `status ${response.status}`, answer.error_description].filter(Boolean).join(': ') }
+}
+
+// Users can untick permissions, so what was granted counts, not what was asked for.
+function grantedScopes(scope) {
+  if (!scope) return {}
+  return { scopes: Array.isArray(scope) ? scope : scope.split(/[\s,]+/).filter(Boolean) }
+}
+
+function missingScopes(tokens, wanted) {
+  if (!tokens?.scopes) return []
+  return wanted.filter((scope) => !tokens.scopes.includes(scope))
+}

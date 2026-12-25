@@ -1,0 +1,17 @@
+{
+  "name": "correl8-monorepo",
+  "private": true,
+  "type": "module",
+  "description": "Correl8: framework, command line, web interface and adapters",
+  "workspaces": [
+    "packages/core",
+    "adapters"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "ISC"
+}

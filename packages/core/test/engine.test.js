@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { defineAdapter, LockedError, SettingsError } from '../src/index.js'
+import { testRun } from '../src/testkit.js'
+
+const NOW = '2026-06-15T09:00:00.000Z'
+const DAY = 86400e3
+const ago = (days) => new Date(Date.parse(NOW) - days * DAY)
+
+function demo(overrides = {}) {
+  const calls = []
+  const adapter = defineAdapter({
+    id: 'demo', title: 'Demo', indices: { demo: { demo: { n: 'long' } } },
+    window: { size: '10d', start: '30d' },
+    async import(ctx) { calls.push({ from: ctx.from, to: ctx.to, stream: ctx.stream.key }) },
+    ...overrides,
+  })
+  return { adapter, calls }
+}
+const cursorOf = (run, stream = '') => run.world.store.progress('demo', stream).cursor
+
+test('the first run starts as far back as the adapter says, and reaches now', async () => {
+  const { adapter, calls } = demo()
+  const run = await testRun(adapter, { now: NOW })
+  assert.deepEqual(calls.map((c) => c.from), [ago(30), ago(20), ago(10)])
+  assert.deepEqual(calls.at(-1).to, ago(0))
+  assert.equal(run.status, 'ok')
+  assert.equal(run.caughtUp, true)
+  assert.deepEqual(cursorOf(run), ago(0))
+})
+
+test('the first run goes on from the newest stored document, ignoring the future', async () => {
+  const { adapter, calls } = demo()
+  const { world } = await testRun(adapter, { now: NOW })
+  world.store.resetProgress('demo')
+  world.elastic.stores.get('test-demo').docs
+    .set('a', { '@timestamp': ago(4).toISOString() }).set('b', { '@timestamp': ago(-50).toISOString() })
+  calls.length = 0
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(calls.map((c) => c.from), [ago(4)])
+})
+
+test('500 days without data are passed', async () => {
+  const { adapter } = demo({ window: { size: '1d', overlap: '1d' } })
+  let run = await testRun(adapter, { now: NOW, cursor: ago(500) })
+  assert.equal(run.caughtUp, false)
+  assert.equal(run.windows, 20)
+  let runs = 1
+  while (!run.caughtUp) {
+    run = await testRun(adapter, { now: NOW, world: run.world })
+    runs += 1
+    assert.ok(runs < 30, 'never catches up')
+  }
+  assert.deepEqual(cursorOf(run), ago(0))
+})
+
+test('the overlap is read again, also when there is nothing new', async () => {
+  const { adapter, calls } = demo({ window: { size: '10d', overlap: '2d' } })
+  const { world } = await testRun(adapter, { now: NOW, cursor: ago(1) })
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(calls.map((c) => [c.from, c.to]), [[ago(3), ago(0)], [ago(2), ago(0)]])
+})
+
+test('a failed window stops the run and doesn\'t move the cursor', async () => {
+  let fail = true
+  const { adapter } = demo({
+    async import(ctx) {
+      ctx.state.set({ at: ctx.from })
+      if (fail && ctx.from >= ago(20)) throw new Error('no luck')
+    },
+  })
+  const run = await testRun(adapter, { now: NOW })
+  assert.equal(run.status, 'partial')
+  assert.deepEqual(cursorOf(run), ago(20))
+  assert.equal(run.world.store.progress('demo').state.at, ago(30).toISOString())
+  assert.match(run.world.store.runs('demo')[0].error, /no luck/)
+  fail = false
+  assert.equal((await testRun(adapter, { now: NOW, world: run.world })).status, 'ok')
+})
+
+test('one stream fails, the others go on', async () => {
+  const { adapter } = demo({
+    streams: async () => ['a', { key: 'b', title: 'Bee' }, 'c'],
+    async import(ctx) { if (ctx.stream.key === 'b') throw new Error('broken') },
+  })
+  const run = await testRun(adapter, { now: NOW })
+  assert.equal(run.status, 'partial')
+  assert.deepEqual(run.errors.map((e) => e.stream), ['b'])
+  assert.deepEqual(cursorOf(run, 'a'), ago(0))
+  assert.equal(cursorOf(run, 'b'), undefined)
+  assert.deepEqual(cursorOf(run, 'c'), ago(0))
+  assert.ok(run.log.some((line) => line === 'error Bee: broken'))
+})
+
+test('a missing sign-in stops at the first stream', async () => {
+  const { adapter } = demo({
+    connection: { provider: 'google', scopes: [] }, streams: () => ['a', 'b'],
+    import: (ctx) => ctx.accessToken(),
+  })
+  const run = await testRun(adapter, { now: NOW, connected: false })
+  assert.equal(run.status, 'failed')
+  assert.equal(run.errors.length, 1)
+})
+
+test('a period given by hand never moves the cursor back, and moves it on only without a gap', async () => {
+  const { adapter, calls } = demo()
+  const first = await testRun(adapter, { now: NOW, cursor: ago(5), from: ago(100), to: ago(90) })
+  assert.deepEqual(calls, [{ from: ago(100), to: ago(90), stream: '' }])
+  assert.deepEqual(cursorOf(first), ago(5))
+  await testRun(adapter, { now: NOW, world: first.world, from: ago(2) })
+  assert.deepEqual(cursorOf(first), ago(5))
+  await testRun(adapter, { now: NOW, world: first.world, from: ago(8), to: ago(1) })
+  assert.deepEqual(cursorOf(first), ago(1))
+})
+
+test('a long period given by hand is imported whole', async () => {
+  const { adapter, calls } = demo({ window: { size: '1d', perRun: 5 } })
+  await testRun(adapter, { now: NOW, from: ago(40) })
+  assert.equal(calls.length, 40)
+})
+
+test('an adapter without a window is called once and keeps its own state', async () => {
+  const seen = []
+  const { adapter } = demo({
+    window: undefined,
+    async import(ctx) { seen.push(ctx.state.get()); ctx.state.set((ctx.state.get() ?? 0) + 1) },
+  })
+  const { world } = await testRun(adapter, { now: NOW })
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(seen, [undefined, 1])
+})
+
+test('an import that hangs is ended', async () => {
+  const { adapter } = demo({ timeout: '1s', import: () => new Promise(() => {}) })
+  const keepAlive = setTimeout(() => {}, 5000)
+  const run = await testRun(adapter, { now: NOW })
+  clearTimeout(keepAlive)
+  assert.equal(run.status, 'failed')
+  assert.match(run.errors[0].error.message, /timeout/)
+})
+
+test('the same adapter doesn\'t run twice at once', async () => {
+  let second
+  const { adapter } = demo({
+    window: undefined,
+    async import() { second = await testRun(adapter, { now: NOW, world: run.world }).catch((e) => e) },
+  })
+  const run = { world: (await testRun(demo().adapter, { now: NOW })).world }
+  await testRun(adapter, { now: NOW, world: run.world })
+  assert.ok(second instanceof LockedError)
+  assert.equal(run.world.store.isLocked('run/demo'), false)
+})
+
+test('missing settings are named', async () => {
+  const { adapter } = demo({ settings: { key: { label: 'API key', required: true } } })
+  const run = await testRun(adapter, { now: NOW })
+  assert.equal(run.status, 'failed')
+  assert.ok(run.errors[0].error instanceof SettingsError)
+  assert.match(run.errors[0].error.message, /Missing settings: API key/)
+})
+
+test('events become documents, and the newest past one is remembered', async () => {
+  const { adapter } = demo({
+    window: undefined,
+    import: (ctx) => ctx.index('demo', [
+      { id: 'a', start: ago(3), data: { demo: { n: 1 } } },
+      { id: 'b', start: ago(-3), data: { demo: { n: 2 } } },
+    ]),
+  })
+  const run = await testRun(adapter, { now: NOW })
+  assert.equal(run.indexed, 2)
+  assert.equal(run.docs.demo.a.event.module, 'demo')
+  assert.equal(run.docs.demo.a.event.dataset, 'demo.demo')
+  assert.deepEqual(run.world.store.schedule('demo').newestEvent, ago(3))
+})
+
+test('events without an id and undeclared indices are refused', async () => {
+  const run = async (importer) => (await testRun(demo({ window: undefined, import: importer }).adapter, { now: NOW })).errors[0].error.message
+  assert.match(await run((ctx) => ctx.index('demo', [{ start: NOW, data: {} }])), /has no id/)
+  assert.match(await run((ctx) => ctx.index('typo', [])), /hasn't declared the index "typo"/)
+})
+
+test('secrets appear neither in the log nor in the run history', async () => {
+  const { adapter } = demo({
+    settings: { key: { label: 'Key', secret: true } }, window: undefined,
+    async import(ctx) {
+      ctx.log.info(`Calling https://example.com/?key=${encodeURIComponent(ctx.settings.key)}`)
+      throw new Error(`Bad key ${ctx.settings.key}`)
+    },
+  })
+  const key = 'p@ss/word+1'
+  const run = await testRun(adapter, { now: NOW, settings: { key } })
+  const text = run.log.join('\n') + run.world.store.runs('demo')[0].error
+  assert.equal(text.includes(key) || text.includes(encodeURIComponent(key)), false)
+  assert.match(text, /key=\[hidden\]/)
+})
+
+test('api() gets a new token once when the source refuses the old one', async () => {
+  const { adapter } = demo({
+    connection: { provider: 'google', scopes: [] }, window: undefined,
+    async import(ctx) { ctx.log.info(await ctx.api('https://api.example.com/x')) },
+  })
+  const run = await testRun(adapter, {
+    now: NOW, responses: [{ url: 'https://api.example.com/x', status: 401, body: {}, times: 1 }, { url: 'https://api.example.com/x', body: { fine: true } }],
+  })
+  assert.equal(run.status, 'ok')
+  assert.deepEqual(run.requests.map((r) => r.headers.get('authorization')), ['Bearer test-token-1', 'Bearer test-token-2'])
+})

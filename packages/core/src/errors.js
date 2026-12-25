@@ -1,0 +1,50 @@
+// Errors that callers need to tell apart. Everything else is passed on as it is, with its cause.
+
+/** Elasticsearch refused some documents. The others in the same call are stored. */
+export class BulkError extends Error {
+  constructor(index, rejected, indexed) {
+    const reasons = [...new Set(rejected.map((r) => r.reason))]
+    const shown = reasons.slice(0, 3).join('; ')
+    const more = reasons.length > 3 ? `; and ${reasons.length - 3} other reasons` : ''
+    super(`${index}: ${rejected.length} of ${rejected.length + indexed} documents were rejected: ${shown}${more}`)
+    this.name = 'BulkError'
+    this.index = index
+    this.rejected = rejected
+    this.indexed = indexed
+  }
+}
+
+/** The source answered with an error status. The message never contains the query string. */
+export class HttpError extends Error {
+  constructor(status, url, body = '') {
+    const { origin, pathname } = new URL(url)
+    super(`${status} from ${origin}${pathname}`)
+    this.name = 'HttpError'
+    this.status = status
+    this.body = body
+  }
+}
+
+/** Settings are missing or wrong. Trying again doesn't help before somebody changes them. */
+export class SettingsError extends Error {
+  constructor(message, options) {
+    super(message, options)
+    this.name = 'SettingsError'
+  }
+}
+
+/** The sign-in to the source is missing, or was revoked. The user has to connect again. */
+export class ConnectError extends SettingsError {
+  constructor(message, options) {
+    super(message, options)
+    this.name = 'ConnectError'
+  }
+}
+
+/** Another process is running the same adapter. */
+export class LockedError extends Error {
+  constructor(id) {
+    super(`${id} is already running`)
+    this.name = 'LockedError'
+  }
+}

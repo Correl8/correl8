@@ -1,0 +1,296 @@
+// Runs an adapter: works out which periods to import, calls it for each, and keeps the books.
+//
+// The cursor says how far the source has been *checked*, not what the newest document is. It moves
+// over empty periods, so a source without data for a year can't block the import.
+import crypto from 'node:crypto'
+import { buildDocument } from './document.js'
+import { duration, resolveSettings } from './adapter.js'
+import { ConnectError, HttpError, SettingsError } from './errors.js'
+import { createHttp } from './http.js'
+import { describeError, Logger } from './log.js'
+
+const LOCK_TTL = 5 * 60e3
+const RENEW_EVERY = 60e3
+const RUN_TIME = duration('10m') // no new window is started after this; the next run goes on
+const FUTURE_TOLERANCE = 60e3
+
+/**
+ * @param {object} options
+ * @param {object} options.adapter from defineAdapter
+ * @param {import('./store.js').Store} options.store
+ * @param {import('./client.js').Correl8} options.correl8
+ * @param {import('./connections.js').Connections} [options.connections]
+ * @param {string} [options.trigger] manual, schedule or web
+ * @param {Date} [options.from] import this period instead of going on from the cursor
+ * @param {Date} [options.to]
+ * @param {AbortSignal} [options.signal]
+ * @param {Logger} [options.log]
+ * @param {typeof fetch} [options.fetch]
+ * @param {() => number} [options.now]
+ * @returns {Promise<{runId: number, status: 'ok'|'partial'|'failed', indexed: number, windows: number,
+ *   caughtUp: boolean, errors: {stream: string, error: Error}[]}>}
+ * @throws {LockedError} if the adapter is already running
+ */
+export async function runAdapter({
+  adapter, store, correl8, connections, trigger = 'manual', from, to, signal,
+  log = new Logger(), fetch = globalThis.fetch, now = Date.now, runTime = RUN_TIME, retryDelay,
+}) {
+  const lock = store.lock(`run/${adapter.id}`, LOCK_TTL)
+  const lost = new AbortController()
+  const renewal = setInterval(() => {
+    if (!lock.renew()) lost.abort(new Error('Another process took over this adapter'))
+  }, RENEW_EVERY)
+  renewal.unref()
+
+  store.closeAbandonedRuns(adapter.id)
+  const runId = store.startRun(adapter.id, trigger)
+  const totals = { indexed: 0, windows: 0 }
+  const errors = []
+  let caughtUp = true
+  const stop = signal ? AbortSignal.any([signal, lost.signal]) : lost.signal
+
+  try {
+    const settings = resolveSettings(adapter.settings, store.settings(adapter.id))
+    log.hide(Object.keys(adapter.settings).filter((k) => adapter.settings[k].secret).map((k) => settings[k]))
+    for (const [name, fields] of Object.entries(adapter.indices)) await correl8.ensureIndex(name, fields)
+
+    const base = { adapter, settings, store, correl8, connections, log, fetch, now, totals, retryDelay }
+    const streams = adapter.streams
+      ? (await adapter.streams(createContext({ ...base, signal: withTimeout(stop, adapter) }))).map(toStream)
+      : [{ key: '' }]
+    const deadline = now() + runTime
+
+    for (const stream of streams) {
+      if (now() >= deadline) {
+        caughtUp = false
+        break
+      }
+      try {
+        const done = await runStream({ ...base, stream, from, to, stop, deadline })
+        caughtUp &&= done
+      } catch (error) {
+        stop.throwIfAborted()
+        errors.push({ stream: stream.key, error })
+        log.error(stream.key ? `${stream.title ?? stream.key}:` : 'Import failed:', error)
+        if (error instanceof SettingsError) break // the other streams would fail the same way
+      }
+    }
+  } catch (error) {
+    errors.push({ stream: '', error })
+    log.error(error)
+  } finally {
+    clearInterval(renewal)
+    const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
+    const text = errors.map(({ stream, error }) => (stream ? `${stream}: ` : '') + describeError(error)).join('\n')
+    store.finishRun(runId, { ...totals, status, error: text ? log.redact(text) : undefined })
+    lock.release()
+  }
+
+  const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
+  return { runId, status, ...totals, caughtUp: caughtUp && !errors.length, errors }
+}
+
+/** Imports one stream. Returns false if there is more to do on the next run. */
+async function runStream(options) {
+  const { adapter, store, stream, stop, now, deadline, totals, log } = options
+  const { window } = adapter
+  const saved = store.progress(adapter.id, stream.key)
+
+  const runWindow = async (from, to, cursor) => {
+    const signal = withTimeout(stop, adapter)
+    const progress = { state: store.progress(adapter.id, stream.key).state }
+    const ctx = createContext({ ...options, signal, progress, from, to })
+    await untilAborted(adapter.import(ctx), signal)
+    // Only now: if the import fails, the next run repeats this window.
+    store.saveProgress(adapter.id, stream.key, { cursor, state: progress.changed ? progress.state : undefined })
+    totals.windows += 1
+  }
+
+  if (!window) {
+    await runWindow(options.from, options.to ?? new Date(now()), undefined)
+    return true
+  }
+
+  const manual = Boolean(options.from)
+  const end = Math.min(options.to?.getTime() ?? Infinity, now())
+  let position = (options.from ?? saved.cursor ?? await firstCursor(options)).getTime()
+  if (saved.cursor === undefined && !manual) log.info(`Starting from ${new Date(position).toISOString()}`)
+  if (position > now() + FUTURE_TOLERANCE) position = now()
+
+  for (let count = 0; position < end || count === 0; count++) {
+    if (!manual && count >= window.perRun) return false
+    if (now() >= deadline) return false
+    stop.throwIfAborted()
+    const to = Math.min(position + window.size, end)
+    const from = manual ? position : position - window.overlap
+    // A period given by hand moves the cursor only if it continues from it. It never moves back.
+    const moves = manual ? saved.cursor && position <= saved.cursor.getTime() && to > saved.cursor.getTime() : true
+    if (to > from) await runWindow(new Date(from), new Date(to), moves ? new Date(to) : undefined)
+    if (moves) saved.cursor = new Date(to)
+    position = to
+    if (position >= end) break
+  }
+  return true
+}
+
+/** Where to begin the first time: after what is stored already, or as far back as the adapter says. */
+async function firstCursor({ adapter, correl8, stream, now }) {
+  const { index = Object.keys(adapter.indices)[0], field, filter } = adapter.resume?.(stream) ?? {}
+  // Some sources have events in the future, which say nothing about how far the import has come.
+  const newest = await correl8.newest(index, { field, filter, before: new Date(now()) })
+  if (newest) return newest
+  const { start } = adapter.window
+  return start.date ?? new Date(now() - start.ago)
+}
+
+// Takes the same time wherever the texts differ, so a token can't be guessed letter by letter.
+function sameText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false
+  const hash = (text) => crypto.createHash('sha256').update(text).digest()
+  return crypto.timingSafeEqual(hash(a), hash(b))
+}
+
+function parseOr(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function toStream(stream) {
+  if (typeof stream === 'string') return { key: stream }
+  if (!stream?.key) throw new TypeError('A stream needs a key')
+  return stream
+}
+
+function withTimeout(signal, adapter) {
+  return AbortSignal.any([signal, AbortSignal.timeout(adapter.limits.timeout)])
+}
+
+// An adapter that ignores ctx.signal must not hang the run.
+function untilAborted(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    if (signal.aborted) return abort()
+    signal.addEventListener('abort', abort, { once: true })
+    Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+/** What the adapter gets. See docs/adapter-contract.md. */
+export function createContext({
+  adapter, settings, store, correl8, connections, log, fetch, now, totals, signal, stream, progress, from, to, retryDelay,
+}) {
+  const http = createHttp({ fetch, signal, log, delay: retryDelay })
+  const checkIndex = (name) => {
+    if (!Object.hasOwn(adapter.indices, name)) throw new TypeError(`${adapter.id} hasn't declared the index "${name}"`)
+  }
+
+  const accessToken = (options) => {
+    if (!adapter.connection) throw new TypeError(`${adapter.id} hasn't declared a connection`)
+    return connections.accessToken(adapter.connection.provider, adapter.connection.scopes, { signal, ...options })
+  }
+
+  return {
+    settings: Object.freeze({ ...settings }),
+    from,
+    to,
+    stream,
+    signal,
+    log,
+    now: () => new Date(now()),
+    fetch: http.fetch,
+    json: http.json,
+    accessToken,
+
+    /** json() with the access token. Gets a new token once if the source refuses the old one. */
+    async api(url, init = {}) {
+      const { provider } = adapter.connection ?? {}
+      let token = await accessToken()
+      for (let attempt = 1; ; attempt++) {
+        let status = 200
+        let body
+        let failure
+        try {
+          body = await http.json(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${token}` } })
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error
+          failure = error
+          status = error.status
+          body = parseOr(error.body)
+        }
+        if (!connections.isRefused(provider, status, body)) {
+          if (failure) throw failure
+          return body
+        }
+        if (attempt > 1) {
+          throw new ConnectError(`${adapter.title} refuses a new access token. Connect it again.`, { cause: failure })
+        }
+        token = await accessToken({ rejected: token })
+      }
+    },
+
+    /** Stores events in a declared index. An event with an id that exists replaces it. */
+    async index(name, events) {
+      checkIndex(name)
+      const time = now()
+      let newest = 0
+      const docs = events.map((event) => {
+        if (event.id === undefined || event.id === null || event.id === '') {
+          throw new TypeError(`${adapter.id}: an event in "${name}" has no id, so importing it twice would duplicate it`)
+        }
+        const source = buildDocument({ module: adapter.id, dataset: `${adapter.id}.${name}`, ...event }, new Date(time))
+        const start = Date.parse(source['@timestamp'])
+        if (start <= time && start > newest) newest = start
+        return { id: event.id, source }
+      })
+      const count = await correl8.indexAll(name, docs, { signal })
+      totals.indexed += count
+      if (newest) store.noteEvent(adapter.id, new Date(newest))
+      return count
+    },
+
+    /** Deletes what the source says is gone: documents that have one of the values in the field. */
+    async remove(name, fields) {
+      checkIndex(name)
+      return correl8.deleteWhere(name, fields)
+    },
+
+    state: {
+      get: () => progress?.state,
+      set: (value) => {
+        if (!progress) throw new TypeError('There is no state outside import()')
+        progress.state = value
+        progress.changed = true
+      },
+    },
+  }
+}
+
+/**
+ * Takes in what a device or service sends. The web server calls this for every request.
+ * @returns {(request: {query: object, body: *, headers: object}) => Promise<{status: number, body: *}>}
+ */
+export function createReceiver({ adapter, store, correl8, connections, log = new Logger(), fetch = globalThis.fetch, now = Date.now }) {
+  let ready
+  const prepare = async () => {
+    for (const [name, fields] of Object.entries(adapter.indices)) await correl8.ensureIndex(name, fields)
+  }
+  return async (request) => {
+    try {
+      ready ??= prepare()
+      await ready
+    } catch (error) {
+      ready = undefined // try again with the next request
+      throw error
+    }
+    const settings = resolveSettings(adapter.settings, store.settings(adapter.id))
+    log.hide(Object.keys(adapter.settings).filter((k) => adapter.settings[k].secret).map((k) => settings[k]))
+    const given = /^Bearer (.+)$/i.exec(request.headers?.authorization ?? '')?.[1] ?? request.query?.token
+    if (!sameText(given, settings.token)) return { status: 401, body: { error: 'Wrong or missing token' } }
+    const signal = AbortSignal.timeout(adapter.limits.timeout)
+    const ctx = createContext({ adapter, settings, store, correl8, connections, log, fetch, now, totals: { indexed: 0 }, signal })
+    return untilAborted(adapter.receive(ctx, request), signal)
+  }
+}

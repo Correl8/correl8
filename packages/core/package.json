@@ -1,22 +1,20 @@
 {
   "name": "correl8",
-  "version": "0.9.1",
-  "description": "Correl8 Node Library",
-  "main": "correl8.js",
+  "version": "1.0.0-alpha.0",
+  "description": "Collects data about your life into Elasticsearch: adapters, import engine, settings",
   "files": [
-    "correl8.js"
+    "src"
   ],
   "dependencies": {
     "@elastic/elasticsearch": "^9.6.1",
     "dayjs": "^1.11.23"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
-  "devDependencies": {},
   "scripts": {
-    "test": "node --test test/*.test.js",
-    "prepublishOnly": "npm test"
+    "test": "TZ=Europe/Helsinki node --test test/*.test.js",
+    "test:elastic": "TZ=Europe/Helsinki node --test test/integration.js"
   },
   "author": "Samuel Rinnetmäki <samuel@iki.fi>",
   "license": "ISC",
@@ -34,5 +32,13 @@
   "bugs": {
     "url": "https://github.com/correl8/correl8/issues"
   },
-  "homepage": "https://github.com/correl8/correl8"
+  "homepage": "https://github.com/correl8/correl8",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./adapter": "./src/adapter.js",
+    "./providers": "./src/providers.js",
+    "./package.json": "./package.json",
+    "./testkit": "./src/testkit.js"
+  }
 }
