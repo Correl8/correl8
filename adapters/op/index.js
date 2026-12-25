@@ -1,184 +1,155 @@
-const fs = require('fs')
-const path = require('path')
-const {parse} = require('csv-parse/sync')
-const dayjs = require('dayjs')
-const weekOfYear = require('dayjs/plugin/weekOfYear')
-dayjs.extend(weekOfYear)
+// OP: transactions of a bank account, from CSV files exported in the web bank.
+//
+// Put the files in the input folder and run the import. A file moves to the output folder when all
+// its rows are stored. One that can't be read stays where it is.
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+import { defineAdapter, describeError, SettingsError } from 'correl8'
+import dayjs from 'dayjs'
 
-const adapter = {}
+const INDEX = 'op-transaction'
+const DATE = /^\d{4}-\d\d-\d\d$/
 
-const csvParserOpts = {
-  bom: true,
-  // columns: true,
-  delimiter: ';',
-  from_line: 2,
-  trim: true,
-  auto_parse: true,
-  skip_empty_lines: true,
-  skip_lines_with_empty_values: true,
-  relax_column_count: true
+/** Rows of cells. A quoted cell may contain semicolons, line breaks and doubled quotes. Empty rows are left out. */
+export function parseCsv(text) {
+  const cell = /[^\S\r\n]*(?:"([^"]*(?:""[^"]*)*)"[^\S\r\n]*|(?![^\S\r\n]*")([^;\r\n]*))(;|\r\n|\n|\r|$)/y
+  const rows = [[]]
+  for (;;) {
+    const position = cell.lastIndex
+    const match = cell.exec(text)
+    if (!match) throw new Error(`line ${text.slice(0, position).split(/\r\n|\n|\r/).length}: a quotation mark is in the wrong place or missing`)
+    const [, quoted, plain, end] = match
+    rows.at(-1).push(quoted?.replaceAll('""', '"') ?? plain.trim())
+    if (end === '') return rows.filter((row) => row.some(Boolean))
+    if (end !== ';') rows.push([])
+  }
 }
 
-adapter.sensorName = 'op-transaction'
+function parseDate(text) {
+  const date = dayjs(text)
+  // dayjs would turn 2026-02-31 into March, and 5.1.2026 into May
+  if (!DATE.test(text) || date.format('YYYY-MM-DD') !== text) throw new Error('a date must look like 2026-01-31')
+  return date
+}
 
-const indexName = 'op-transaction'
+/** "-1 234,50" → -1234.5 */
+function parseAmount(text) {
+  const plain = text.replace(/\s/g, '').replace('−', '-').replace(',', '.')
+  if (!/^[+-]?\d+(\.\d+)?$/.test(plain)) throw new Error('the amount is not a number')
+  return Number(plain)
+}
 
-adapter.types = [
-  {
-    name: indexName,
-    fields: {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
+/**
+ * A row is [booked, value date, amount, category, description, payer or payee, account, BIC,
+ * reference, message, archive id]. The account is that of the other party; the file doesn't tell whose it is.
+ */
+export function toEvent(row) {
+  if (row.length < 9) throw new Error(`only ${row.length} columns`)
+  const [booked, valueDate, amount, category, description, party, account, bic, reference, message] = row
+  parseDate(booked)
+  const start = parseDate(valueDate)
+  return {
+    start,
+    created: new Date(booked), // midnight in UTC, like in the documents stored before
+    slice: false,
+    module: 'CSV',
+    dataset: INDEX,
+    event: { provider: 'OP' },
+    original: row,
+    data: {
+      transaction: {
+        value_date: start.toISOString(),
+        amount: parseAmount(amount),
+        category, description, payer_or_payee: party, account, bic,
+        reference: reference.replace(/^ref=/, ''),
+        message,
       },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "provider": "keyword",
-        "start": "date",
-        "sequence": "long",
-      },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
-      },
-      "transaction": {
-        "value_date": "date",
-        "amount": "float",
-        "category": "string",
-        "description": "string",
-        "payer_or_payee": "string",
-        "account": "string",
-        "bic": "string",
-        "reference": "string",
-        "message": "string",
-      }
-    }
-  }
-]
-
-adapter.promptProps = {
-  properties: {
-    inputDir: {
-      description: 'Local directory where transaction log files reside'
     },
-    outputDir: {
-      description: 'Local directory where indexed files are moved to'
-    }
   }
 }
 
-adapter.storeConfig = async (c8, result) => {
-  let conf = result
-  await c8.config(conf)
-}
-
-adapter.importData = async (c8, conf, opts) => {
-  let results = []
-
-  const fs = require('fs')
-  const files = fs.readdirSync(conf.inputDir)
-  if (files.length <= 0) {
-    return 'No logs found in folder ' + conf.inputDir
-  }
-  const promises = []
-  files.forEach(file => {
-    const bulk = []
-    const fullPath = path.join(conf.inputDir, file)
-    const content = fs.readFileSync(fullPath)
-    const records = parse(content, csvParserOpts)
-    // console.log(records)
-    for (let i=0; i<records.length; i++) {
-      const record = records[i]
-      // const recordTime = dayjs(`${record[1]}`).hour(0).minute(0).second(0)
-      const recordTime = dayjs(`${record[1]}`)
-      const data = {
-        "@timestamp": recordTime.format(),
-        "ecs": {
-          "version": '1.6.0'
-        },
-        "event": {
-          "created": new Date(record[0]),
-          "dataset": indexName,
-          "ingested": new Date(),
-          "kind": "event",
-          "module": "CSV",
-          "original": JSON.stringify(record),
-          "provider": "OP",
-          "start": recordTime.format(),
-        },
-        "date_details": {
-          "year": recordTime.format('YYYY'),
-          "month": {
-            "number": recordTime.format('M'),
-            "name": recordTime.format('MMMM'),
-          },
-          "week_number": recordTime.week(),
-          "day_of_year": recordTime.format('DDD'),
-          "day_of_month": recordTime.format('D'),
-          "day_of_week": {
-            "number": recordTime.format('d'),
-            "name": recordTime.format('dddd'),
-          }
-        },
-        "transaction": {
-          "value_date": recordTime,
-          "amount": parseFloat(record[2]?.replace(',', '.')),
-          "category": record[3],
-          "description": record[4],
-          "payer_or_payee": record[5],
-          "account": record[6],
-          "bic": record[7],
-          "reference": record[8].replace(/^ref=/, ''),
-          "message": record[9],
-        }
-      }
-      bulk.push({index: {_index: c8._index, _id: `${file}-${i}`}})
-      bulk.push(data)
+/**
+ * The events of one file, with ids that are the same in every export that contains the row.
+ *
+ * One payment order can give several rows with the same archive id, so rows that look the same are
+ * numbered. An export contains whole days, so the numbers agree in overlapping files.
+ *
+ * Until 2026 the id was the name of the file and the number of the row. Those documents keep their
+ * ids: importing such an old file again would store its rows a second time.
+ */
+export function toEvents(rows) {
+  const counts = new Map()
+  return rows.map((row, i) => {
+    try {
+      const event = toEvent(row)
+      const { account, amount } = event.data.transaction
+      const archiveId = row[10] || createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, 16)
+      const key = [account.replace(/\s/g, ''), row[0], row[1], amount.toFixed(2), archiveId].join('_')
+      const number = (counts.get(key) ?? 0) + 1
+      counts.set(key, number)
+      return { id: `${key}_${number}`, ...event }
+    } catch (error) {
+      throw new Error(`transaction ${i + 1}`, { cause: error })
     }
-    // console.log(JSON.stringify(bulk, 0, 1))
-    if (bulk.length > 0) {
-      const promise = c8.bulk(bulk).then(result => {
-        if (result.errors) {
-          let errors = [];
-          for (let x=0; x<result.items.length; x++) {
-            if (result.items[x].index.error) {
-              errors.push(x + ': ' + result.items[x].index.error.reason);
-            }
-          }
-          throw new Error(`${errors.length} errors in ${file}:\n${errors.join('\n')}`)
-        }
-        return `Indexed ${result.items.length} records from ${file}`
-      })
-      promises.push(promise)
-    }
-    else {
-      promises.push(`No data to import in ${file}`)
-    }
-    const newPath = path.join(conf.outputDir, file)
-    fs.rename(fullPath, newPath, err => {
-      if (err) {
-        console.warn(`Could not move ${fullPath} to ${newPath}!`)
-        console.error(err)
-      }
-    })
   })
-  const messages = await Promise.all(promises)
-  return '\n' + messages.join('\n')
 }
 
-module.exports = adapter;
+export default defineAdapter({
+  id: 'op',
+  title: 'OP',
+  description: 'Bank transactions, from CSV files exported in the web bank',
+  settings: {
+    inputDir: { label: 'Input folder', type: 'path', required: true, help: 'Put the exported .csv files here' },
+    outputDir: { label: 'Output folder', type: 'path', required: true, help: 'Files are moved here when they are stored' },
+  },
+  indices: {
+    [INDEX]: {
+      transaction: {
+        value_date: 'date', amount: 'float', category: 'keyword', description: 'keyword', payer_or_payee: 'keyword',
+        account: 'keyword', bic: 'keyword', reference: 'keyword', message: 'keyword',
+      },
+    },
+  },
+  // files come when somebody exports them, perhaps once a year
+  staleAfter: null,
+
+  async import(ctx) {
+    const { inputDir, outputDir } = ctx.settings
+    if (path.resolve(inputDir) === path.resolve(outputDir)) throw new SettingsError('The input and output folders must be different')
+    const files = (await fs.readdir(inputDir)).filter((name) => /\.csv$/i.test(name)).sort()
+    const failures = []
+    for (const name of files) {
+      try {
+        const file = path.join(inputDir, name)
+        await ctx.index(INDEX, toEvents(await readRows(file)))
+        await move(file, outputDir)
+      } catch (error) {
+        ctx.signal.throwIfAborted()
+        failures.push(`${name}: ${describeError(error)}`)
+      }
+    }
+    if (failures.length) throw new Error(`${failures.length} of ${files.length} files failed and stay in the input folder. ${failures.join('; ')}`)
+  },
+})
+
+async function readRows(file) {
+  // stops at bytes that aren't UTF-8, rather than storing names with broken letters; removes the BOM
+  const rows = parseCsv(new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(file)))
+  if (!rows.length) throw new Error('the file is empty') // perhaps it is still being copied
+  return DATE.test(rows[0][0]) ? rows : rows.slice(1) // normally the first row has the names of the columns
+}
+
+/** Never replaces a file of the same name. Copies, because the folders may be on different disks. */
+async function move(file, folder) {
+  const { name, ext } = path.parse(file)
+  for (let number = 1; ; number++) {
+    try {
+      await fs.copyFile(file, path.join(folder, `${name}${number > 1 ? `-${number}` : ''}${ext}`), fs.constants.COPYFILE_EXCL)
+      break
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  await fs.unlink(file)
+}

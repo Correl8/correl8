@@ -1,677 +1,309 @@
-const neurio = require('neurio');
-const moment = require('moment');
+// Neurio: a home energy monitor. https://api.neur.io/docs/
+//
+// The maker has ended its support, so this is here for fetching what is left.
+import { defineAdapter, HttpError, SettingsError } from 'correl8'
+import dayjs from 'dayjs'
 
-const adapter = {};
+const API = 'https://api.neur.io/v1'
+const MINUTE = 60e3
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const PER_PAGE = 100
+const MAX_PAGES = 50 // a day has 3; more means that the pages never end
+const MIN_POWER = 400 // W, for an appliance to be of interest
+const SEARCH_DAYS = 30
+const INTERVAL = { granularity: 'minutes', frequency: 5 } // the shortest there is
+const INDEX = { samples: 'neurio-samples', energy: 'neurio-energy', appliances: 'neurio-appliances' }
 
-const MS_IN_DAY = 24 * 60 * 60 * 1000;
-const MAX_DAYS = 10;
-const MAX_PAGES = 5;
-const EVENTS_PER_PAGE = 100;
-const MIN_POWER = 400;
-// maximum granularity is 5 minutes
-const GRANULARITY = 'minutes';
-const FREQUENCY = 5;
-let cumulative = 0;
+/**
+ * A reading of the meter, for the 5 minutes that end at its time.
+ * @param {object} sample its consumptionEnergy is a counter that only grows
+ * @param {{value: number}} [previous] the reading before this one
+ * @param {string} [suffix] keeps the ids of a second sensor apart
+ */
+export function sampleEvent(sample, previous, suffix = '') {
+  const end = dayjs(sample.timestamp)
+  const start = end.subtract(5, 'minute')
+  const counter = counterOf(sample)
+  // Unknown without an earlier reading, and when the counter has started again from zero. 0 is a real value.
+  const consumption = previous && counter >= previous.value ? counter - previous.value : null
+  return {
+    id: start.toISOString() + suffix,
+    timestamp: end,
+    start,
+    end,
+    created: end,
+    kind: 'metric',
+    dataset: 'neurio.history_samples',
+    original: sample,
+    data: {
+      neurio: {
+        energy: {
+          cumulativeConsumption: counter || null,
+          consumption,
+          generation: sample.generationEnergy || null,
+          net: sample.netEnergy || consumption,
+        },
+        power: {
+          consumption: sample.consumptionPower || null,
+          generation: sample.generationPower || null,
+          net: sample.netPower || sample.consumptionPower || null,
+        },
+        ...(sample.submeters && { submeters: sample.submeters }),
+      },
+    },
+  }
+}
 
-adapter.sensorName = 'neurio';
+/** The energy of 5 minutes, as Neurio has calculated it. */
+export function energyEvent(stats, suffix = '') {
+  const start = dayjs(stats.start)
+  return {
+    id: start.toISOString() + suffix,
+    start,
+    end: stats.end,
+    kind: 'metric',
+    dataset: 'neurio.energy_stats',
+    original: stats,
+    data: {
+      neurio: {
+        energy: {
+          consumption: stats.consumptionEnergy || null,
+          generation: stats.generationEnergy || null,
+          imported: stats.importedEnergy || null,
+          exported: stats.exportedEnergy || null,
+        },
+        ...(stats.submeters && { submeters: stats.submeters }),
+      },
+    },
+  }
+}
 
-adapter.types = [
-  {
-    "name": 'neurio-appliances',
-    "fields": {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
+/** A time when an appliance was on. */
+export function applianceEvent(item) {
+  const { lastCycle } = item
+  return {
+    id: item.id,
+    start: item.start,
+    end: item.end,
+    dataset: 'neurio.appliances',
+    original: item,
+    data: {
+      neurio: {
+        appliance: item.appliance,
+        status: item.status,
+        energy: { consumption: item.consumptionEnergy },
+        averagePower: { consumption: item.consumptionPower },
+        guesses: item.guesses,
+        groupIds: item.groupIds,
+        lastCycle: lastCycle && {
+          groupId: lastCycle.groupId,
+          start: lastCycle.start,
+          end: lastCycle.end,
+          energy: { consumption: lastCycle.consumptionEnergy },
+          averagePower: { consumption: lastCycle.consumptionPower },
+          createdAt: lastCycle.createdAt,
+          updatedAt: lastCycle.updatedAt,
+          sensorId: lastCycle.sensorId,
+          significant: lastCycle.significant,
+          id: lastCycle.id,
+        },
+        cycleCount: item.cycleCount,
+        isConfirmed: item.isConfirmed,
+        id: item.id,
+        precedingEventId: item.precedingEventId,
       },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "duration": "long",
-        "end": "date",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "start": "date",
-        // "timezone": "keyword"
+    },
+  }
+}
+
+const POWER = { consumption: 'long', generation: 'long', net: 'long' }
+const SUBMETER = { energy: 'long', name: 'keyword', channelNumber: 'long' }
+
+export default defineAdapter({
+  id: 'neurio',
+  title: 'Neurio',
+  description: 'Electricity consumption of a home',
+  settings: {
+    clientId: { label: 'Client ID', required: true },
+    clientSecret: { label: 'Client secret', secret: true, required: true },
+  },
+  indices: {
+    'neurio-samples': {
+      neurio: {
+        energy: { ...POWER, cumulativeConsumption: 'long' },
+        power: POWER,
+        submeters: { ...SUBMETER, power: 'long' },
       },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
+    },
+    'neurio-energy': {
+      neurio: {
+        energy: { consumption: 'long', generation: 'long', imported: 'long', exported: 'long' },
+        submeters: SUBMETER,
       },
-      "time_slice": {
-        "start_hour": 'long',
-        "id": 'long',
-        "name": 'keyword',
-      },
-      "neurio": {
-        "appliance": {
-          "label": 'keyword',
-          "name": 'keyword',
-          "attributes": {
-            "autoDisagg": "boolean",
-            "autoTagged": "boolean",
-            "cycleTreshold": "long"
-          },
-          "locationId": 'keyword',
-          "tags": 'keyword',
-          "createdAt": 'date',
-          "updatedAt": 'date',
-          "id": 'keyword'
+    },
+    'neurio-appliances': {
+      neurio: {
+        appliance: {
+          label: 'keyword', name: 'keyword', locationId: 'keyword', tags: 'keyword', id: 'keyword',
+          createdAt: 'date', updatedAt: 'date',
+          attributes: { autoDisagg: 'boolean', autoTagged: 'boolean', cycleTreshold: 'long' },
         },
-        "status": 'keyword',
-        "energy": {
-          "consumption": 'long'
+        status: 'keyword',
+        energy: { consumption: 'long' },
+        averagePower: { consumption: 'long' },
+        guesses: {
+          air_conditioner: 'float', dryer: 'float', electric_kettle: 'float', electric_vehicle: 'float',
+          heater: 'float', microwave: 'float', oven: 'float', pool_pump: 'float', stove: 'float',
+          toaster: 'float', water_heater: 'float',
         },
-        "averagePower": {
-          "consumption": 'long'
+        groupIds: 'keyword',
+        lastCycle: {
+          groupId: 'keyword', start: 'date', end: 'date', energy: { consumption: 'long' },
+          averagePower: { consumption: 'long' }, createdAt: 'date', updatedAt: 'date',
+          sensorId: 'keyword', significant: 'boolean', id: 'keyword',
         },
-        "guesses": {
-          "air_conditioner": 'float',
-          "dryer": 'float',
-          "electric_kettle": 'float',
-          "electric_vehicle": 'float',
-          "heater": 'float',
-          "microwave": 'float',
-          "oven": 'float',
-          "pool_pump": 'float',
-          "stove": 'float',
-          "toaster": 'float',
-          "water_heater": 'float'
-        },
-        "groupIds": 'keyword',
-        "lastCycle": {
-          "groupId": 'keyword',
-          "start": 'date',
-          "end": 'date',
-          "energy": {
-            "consumption": 'long'
-          },
-          "averagePower": {
-            "consumption": 'long'
-          },
-          "createdAt": 'date',
-          "updatedAt": 'date',
-          "sensorId": 'keyword',
-          "significant": 'boolean',
-          "id": 'keyword'
-        },
-        "cycleCount": 'long',
-        "isConfirmed": 'boolean',
-        "id": 'keyword',
-        "precedingEventId": "keyword"
+        cycleCount: 'long',
+        isConfirmed: 'boolean',
+        id: 'keyword',
+        precedingEventId: 'keyword',
       },
     },
   },
-  {
-    "name": 'neurio-samples',
-    "fields": {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
-      },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "duration": "long",
-        "end": "date",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "start": "date",
-        // "timezone": "keyword"
-      },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
-      },
-      "time_slice": {
-        "start_hour": 'long',
-        "id": 'long',
-        "name": 'keyword',
-      },
-      "neurio": {
-        "energy": {
-          "consumption": 'long',
-          "cumulativeConsumption": 'long',
-          "generation": 'long',
-          "net": 'long',
-        },
-        "power": {
-          "consumption": 'long',
-          "generation": 'long',
-          "net": 'long',
-        },
-        "submeters": {
-          "power": "long",
-          "energy": "long",
-          "name": "keyword",
-          "channelNumber": "long"
-        }
-      }
-    }
+  // Neurio gives at most 24 hours at a time. The 24th is the hour before, see period() below.
+  window: { size: '23h', start: '2013-01-01', perRun: 1000 },
+  resume: ({ type }) => ({ index: INDEX[type] }),
+  staleAfter: null,
+
+  // Each has its own progress, so the samples are imported even if the appliances are gone.
+  async streams(ctx) {
+    const session = {} // one access token for the whole run
+    const user = await call(ctx, '/users/current', {}, session)
+    const locations = user?.locations ?? []
+    const sensors = locations.flatMap((location) => location.sensors ?? []).filter((sensor) => sensor.id)
+    if (!sensors.length) throw new Error('Neurio: there are no sensors in this account')
+    const stream = (type, title, id, number) => ({
+      key: `${type}/${id}`,
+      title: number ? `${title} ${number + 1}` : title,
+      type, id, session,
+      // The ids of documents are only times, so the sensors of a home would replace each other's.
+      suffix: number ? `-${id}` : '',
+      created: Date.parse(user.createdAt),
+    })
+    return [
+      ...sensors.map(({ id }, i) => stream('samples', 'Samples', id, i)),
+      ...sensors.map(({ id }, i) => stream('energy', 'Energy', id, i)),
+      ...locations.map(({ id }, i) => stream('appliances', 'Appliances', id, i)),
+    ]
   },
-  {
-    "name": 'neurio-energy',
-    "fields": {
-      "@timestamp": "date",
-      "ecs": {
-        "version": 'keyword'
-      },
-      "event": {
-        "created": "date",
-        "dataset": "keyword",
-        "duration": "long",
-        "end": "date",
-        "ingested": "date",
-        "kind": "keyword",
-        "module": "keyword",
-        "original": "keyword",
-        "start": "date",
-        "timezone": "keyword"
-      },
-      "date_details": {
-        "year": 'long',
-        "month": {
-          "number": 'long',
-          "name": 'keyword',
-        },
-        "week_number": 'long',
-        "day_of_year": 'long',
-        "day_of_month": 'long',
-        "day_of_week": {
-          "number": 'long',
-          "name": 'keyword',
-        }
-      },
-      "time_slice": {
-        "start_hour": 'long',
-        "id": 'long',
-        "name": 'keyword',
-      },
-      "neurio": {
-        "energy": {
-          "consumption": 'long',
-          "generation": 'long',
-          "imported": 'long',
-          "exported": 'long',
-        },
-      },
-      "submeters": {
-        "energy": "long",
-        "name": "keyword",
-        "channelNumber": "long"
-      }
-    }
-  }
-];
 
-adapter.promptProps = {
-  properties: {
-    clientId: {
-      description: 'Enter your Neurio client ID'.magenta
-    },
-    clientSecret: {
-      description: 'Enter your Neurio client secret'.magenta
+  async import(ctx) {
+    const { type, id, suffix, created } = ctx.stream
+    if (ctx.to.getTime() <= created) return // nothing to ask for before the account existed
+    if (type === 'samples') return importSamples(ctx)
+    if (type === 'energy') {
+      const stats = await call(ctx, '/samples/stats', { sensorId: id, ...period(ctx), ...INTERVAL })
+      await ctx.index(INDEX.energy, list(stats).map((item) => energyEvent(item, suffix)))
+      return
     }
-  }
-};
+    const items = await readPages(ctx, '/appliances/events', { locationId: id, ...period(ctx), minPower: MIN_POWER })
+    await ctx.index(INDEX.appliances, items.map(applianceEvent))
+  },
+})
 
-adapter.storeConfig = async (c8, conf) => {
-  // User information (including locations) is stored as a part of config.
-  // No need to call the user endpoint every time, but if locations are
-  // added, adapter has to be reconfigured.
-  const auth = neurio.Auth;
-  const client = await auth.simple(conf.clientId, conf.clientSecret)
-  // user object is too complex to index as a part of config, store as string
-  conf.user = JSON.stringify(await client.user());
-  await c8.config(conf)
-  console.log('Configuration stored.')
+/** The window and the hour before it, for data that arrived late. The end is not included. */
+function period({ from, to }) {
+  return { start: new Date(from - HOUR).toISOString(), end: new Date(to - 1).toISOString() }
 }
 
-adapter.importData = async (c8, conf, opts) => {
+/**
+ * Consumption is the difference from the reading before, so the first reading of a window needs the
+ * last one before the window. The state is that reading: { time, value, until }, where `until` tells
+ * how far had been read. It is of no use if there may be unread ones after it, as when a period is
+ * given by hand; then Neurio is asked for it.
+ */
+async function importSamples(ctx) {
+  const from = ctx.from.getTime()
+  const samples = await readSamples(ctx, period(ctx))
+  const first = samples.find((sample) => Number.isFinite(counterOf(sample)))
+  const last = ctx.state.get()
+  const follows = last && last.until >= from - HOUR && last.time < (first ? timeOf(first) : from)
+  let previous = follows ? last : undefined
+  if (first && !previous && timeOf(first) >= from) previous = await findBefore(ctx, timeOf(first))
+
+  const events = []
+  for (const sample of samples) {
+    // Without a reading to compare with, one of the hour before would lose the consumption it has in the index.
+    if (previous || timeOf(sample) >= from) events.push(sampleEvent(sample, previous, ctx.stream.suffix))
+    const value = counterOf(sample)
+    if (Number.isFinite(value)) previous = { time: timeOf(sample), value }
+  }
+  await ctx.index(INDEX.samples, events)
+  if (previous) {
+    ctx.state.set({ time: previous.time, value: previous.value, until: Math.max(ctx.to.getTime(), follows ? last.until : 0) })
+  }
+}
+
+/** The last reading before a time, for the first run and for after a pause. */
+async function findBefore(ctx, time) {
+  for (let day = 0, end = time; day < SEARCH_DAYS && !(end <= ctx.stream.created); day++, end -= DAY) {
+    const samples = await readSamples(ctx, { start: new Date(end - DAY).toISOString(), end: new Date(end - 1).toISOString() })
+    const found = samples.findLast((sample) => Number.isFinite(counterOf(sample)))
+    if (found) return { time: timeOf(found), value: counterOf(found) }
+  }
+  ctx.log.info(`No reading before ${new Date(time).toISOString()}, so its consumption is unknown`)
+  return undefined
+}
+
+const timeOf = (sample) => Date.parse(sample.timestamp)
+const counterOf = (sample) => Number.parseFloat(sample.consumptionEnergy)
+
+/** In the order of time, each once, whatever the order of the pages. */
+async function readSamples(ctx, { start, end }) {
+  const samples = await readPages(ctx, '/samples', { sensorId: ctx.stream.id, start, end, ...INTERVAL })
+  const byTime = new Map(samples.map((sample) => [timeOf(sample), sample]))
+  return [...byTime.values()].sort((a, b) => timeOf(a) - timeOf(b))
+}
+
+async function readPages(ctx, path, query) {
+  const items = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const found = list(await call(ctx, path, { ...query, perPage: PER_PAGE, page }))
+    items.push(...found)
+    if (found.length < PER_PAGE) return items
+  }
+  throw new Error(`Neurio: more than ${MAX_PAGES} pages from ${path}`)
+}
+
+function list(answer) {
+  if (answer !== undefined && answer !== null && !Array.isArray(answer)) throw new Error('Neurio: the answer is not a list')
+  return answer ?? []
+}
+
+/** Asks with the access token of the run, and once with a new one if it is refused. */
+async function call(ctx, path, query = {}, session = ctx.stream.session) {
+  for (let attempt = 1; ; attempt++) {
+    session.token ??= await signIn(ctx)
+    try {
+      return await ctx.json(`${API}${path}?${new URLSearchParams(query)}`, { headers: { authorization: `Bearer ${session.token}` } })
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 401 || attempt > 1) throw error
+      session.token = undefined
+    }
+  }
+}
+
+async function signIn(ctx) {
+  const { clientId, clientSecret } = ctx.settings
   try {
-    const auth = neurio.Auth;
-    const client = await auth.simple(conf.clientId, conf.clientSecret)
-    let firstDate, lastDate;
-    let sortOrder = 'desc';
-    if (!conf.user) {
-      throw new Error('User information missing. Configure first!')
-    }
-    const user = JSON.parse(conf.user);
-    if (!user || !user.locations || !user.locations.length) {
-      throw new Error('User information missing or invalid. Configure first!')
-    }
-    if (opts.firstDate) {
-      firstDate = new Date(opts.firstDate);
-    }
-    if (opts.lastDate) {
-      lastDate = new Date(opts.lastDate);
-      // sortOrder = 'asc'
-      if (!firstDate) {
-        firstDate = new Date(lastDate.getTime() - (MS_IN_DAY));
-        console.log('Setting first time to ' + firstDate);
-      }
-    }
-    else {
-      lastDate = new Date();
-    }
-    const queryParams = {
-      _source: ['@timestamp', 'neurio.energy.cumulativeConsumption'],
-      size: 1,
-      sort: [{'@timestamp': sortOrder}],
-    };
-    if (firstDate) {
-      queryParams.query = {
-        range:{
-          "@timestamp":{
-            // gte: firstDate,
-            // lt: lastDate || 'NOW'
-            lt: firstDate || 'NOW'
-          }
-        }
-      };
-    }
-    // console.log(JSON.stringify(queryParams));
-    const response = await c8.type(adapter.types[1].name).search(queryParams);
-    const resp = c8.trimResults(response);
-    // console.log(resp);
-    // console.log(resp.neurio);
-    cumulative = 0;
-    if (resp && resp.neurio) {
-      cumulative = resp.neurio.energy.cumulativeConsumption;
-    }
-    // console.log(cumulative)
-    if (resp['@timestamp'] && !firstDate) {
-      firstDate = new Date(resp['@timestamp']);
-      console.warn('Adjusting first time to ' + firstDate);
-    }
-    else if (!firstDate) {
-      firstDate = new Date(user.createdAt);
-      console.warn('No previously indexed data, setting first time to ' + firstDate);
-    }
-    if (lastDate.getTime() > (firstDate.getTime() + MS_IN_DAY)) {
-      lastDate.setTime(firstDate.getTime() + MS_IN_DAY - 1);
-      console.warn('Max time range 24 hours, setting end time to ' + lastDate);
-    }
-    let totalResults = 0
-    // console.log(firstDate, lastDate)
-    for (loc of user.locations) {
-      const locId = loc.id;
-      // console.log(JSON.stringify(user.locations[i], null, 1));
-      totalResults += await getAppliancePage(c8, client, locId, firstDate, lastDate, MIN_POWER, EVENTS_PER_PAGE, 1)
-      // console.log(totalResults)
-      for (const sensor of loc.sensors) {
-        if (!sensor.id) {
-          continue;
-        }
-        totalResults += await getSamplesHistoryPage(c8, client, sensor.id, firstDate, lastDate, GRANULARITY, FREQUENCY, EVENTS_PER_PAGE, 1);
-        totalResults += await getEnergyStats(c8, client, sensor.id, firstDate, lastDate, GRANULARITY, FREQUENCY);
-      }
-    }
-    return `Imported ${totalResults} items from ${user.locations.length} locations`
+    const answer = await ctx.json(`${API}/oauth2/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }),
+    })
+    if (answer?.access_token) return answer.access_token
+  } catch (error) {
+    if (!(error instanceof HttpError) || ![400, 401, 403].includes(error.status)) throw error
+    throw new SettingsError('Neurio refuses the client ID or the client secret', { cause: error })
   }
-  catch(e) {
-    throw new Error(e)
-  };
-};
-
-getAppliancePage = async (c8, client, locId, firstDate, lastDate, minPower, perPage, page) => {
-  const applianceType = adapter.types[0].name
-  let applianceResults = 0
-  let bulk = [];
-  try {
-    const events = await client.applianceEvents(locId, firstDate, lastDate, minPower, perPage, page)
-    if (!events || !events.length) {
-      // console.log(`No appliance events found from location ${locId}.`);
-      return 0;
-    }
-    for (values of events) {
-      let st = new Date(values.start);
-      const start = moment(st.getTime());
-      let et = new Date(values.end);
-      let logStr = st.toISOString();
-      if (values.appliance.label) {
-        logStr += ' ' + values.appliance.label;
-      }
-      // console.log(logStr);
-      const id = values.id;
-      bulk.push({index: {_index: c8.type(applianceType)._index, _id: id}});
-      let data = {
-        "@timestamp": st,
-        "ecs": {
-          "version": '1.6.0'
-        },
-        "event": {
-          "created": st,
-          "dataset": "neurio.appliances",
-          "duration": (et.getTime() - st.getTime()) * 1E6, // ms to ns
-          "end": et,
-          "ingested": new Date(),
-          "kind": "event",
-          "module": "neurio",
-          "original": JSON.stringify(values),
-          "start": st,
-        },
-        "date_details": {
-          "year": start.format('YYYY'),
-          "month": {
-            "number": start.format('M'),
-            "name": start.format('MMMM'),
-          },
-          "week_number": start.format('W'),
-          "day_of_year": start.format('DDD'),
-          "day_of_month": start.format('D'),
-          "day_of_week": {
-            "number": start.format('d'),
-            "name": start.format('dddd'),
-          }
-        },
-        "time_slice": time2slice(start),
-        "neurio": {
-          "appliance": values.appliance,
-          "status": values.status,
-          "energy": {
-            "consumption": values.consumptionEnergy
-          },
-          "averagePower": {
-            "consumption": values.consumptionPower
-          },
-          "guesses": values.guesses,
-          "groupIds": values.groupIds,
-          "lastCycle": {
-            "groupId": values.lastCycle.groupId,
-            "start": values.lastCycle.start,
-            "end": values.lastCycle.end,
-            "energy": {
-              "consumption": values.lastCycle.consumptionEnergy
-            },
-            "averagePower": {
-              "consumption": values.lastCycle.consumptionPower
-            },
-            "createdAt": values.lastCycle.createdAt,
-            "updatedAt": values.lastCycle.updatedAt,
-            "sensorId": values.lastCycle.sensorId,
-            "significant": values.lastCycle.significant,
-            "id": values.lastCycle.id
-          },
-          "cycleCount": values.cycleCount,
-          "isConfirmed": values.isConfirmed,
-         "id": values.id,
-          "precedingEventId": values.precedingEventId
-        }
-      };
-      bulk.push(data);
-    }
-    if (bulk.length > 0) {
-      const result = await c8.type(applianceType).bulk(bulk)
-      if (result.errors) {
-        const messages = [];
-        for (var i=0; i<result.items.length; i++) {
-          if (result.items[i].index.error) {
-            messages.push(i + ': ' + result.items[i].index.error.reason);
-          }
-        }
-        throw(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
-      }
-      else {
-        applianceResults += result.items.length;
-      }
-      console.log('Indexed ' + result.items.length + ' appliance events in ' + result.took + ' ms.');
-      bulk = null;
-      if (events.length == perPage) {
-        // page was full, request the next page (recursion!)
-        page++;
-        if (page <= MAX_PAGES) {
-          applianceResults += await getAppliancePage(c8, client, locId, firstDate, lastDate, minPower, perPage, page);
-        }
-      }
-    }
-    else {
-      console.log('No appliance events indexed.');
-    }
-  }
-  catch(e) {
-    console.error('Error indexing data');
-    throw new Error(e);
-  }
-  return applianceResults;
+  throw new Error('Neurio gave no access token')
 }
-
-getSamplesHistoryPage = async (c8, client, sensorId, start, end, granularity, frequency, perPage, page) => {
-  const sampleType = adapter.types[1].name;
-  let sampleResults = 0
-  let bulk = [];
-  try {
-    const events = await client.historySamples(sensorId, start, end, granularity, frequency, perPage, page)
-    for (event of events) {
-      const values = Object.assign({}, event); // create a copy - events will still be the original
-      const delta = values.consumptionEnergy - cumulative // difference from last known reading
-      values.consumptionEnergy = delta;
-      cumulative += delta;
-      values.cumulativeConsumption = cumulative
-      let et = new Date(values.timestamp);
-      let st = new Date(et.getTime() - 5 * 60 * 1000); // 5 minute intervals
-      const start = moment(st.getTime());
-      const logStr = values.timestamp + ' ' + (values.netPower || values.consumptionPower) + ' W, ' + (values.netEnergy || values.consumptionEnergy) + ' Ws';
-      // console.log(logStr);
-      bulk.push({index: {_index: c8.type(sampleType)._index, _id: st}});
-      let data = {
-        "@timestamp": et,
-        "ecs": {
-          "version": '1.6.0'
-        },
-        "event": {
-          "created": et,
-          "dataset": "neurio.history_samples",
-          "duration": (et.getTime() - st.getTime()) * 1E6, // ms to ns
-          "end": et,
-          "ingested": new Date(),
-          "kind": "metric",
-          "module": "neurio",
-          "original": JSON.stringify(event),
-          "start": st,
-        },
-        "date_details": {
-          "year": start.format('YYYY'),
-          "month": {
-            "number": start.format('M'),
-            "name": start.format('MMMM'),
-          },
-          "week_number": start.format('W'),
-          "day_of_year": start.format('DDD'),
-          "day_of_month": start.format('D'),
-          "day_of_week": {
-            "number": start.format('d'),
-            "name": start.format('dddd'),
-          }
-        },
-        "time_slice": time2slice(start),
-        "neurio": {
-          "energy": {
-            "cumulativeConsumption": values.cumulativeConsumption || null,
-            "consumption": values.consumptionEnergy || null,
-            "generation": values.generationEnergy || null,
-            "net": values.netEnergy || values.consumptionEnergy || null
-          },
-          "power": {
-            "consumption": values.consumptionPower || null,
-            "generation": values.generationPower || null,
-            "net": values.netPower || values.consumptionPower || null
-          },
-        }
-      };
-      if (values.submeters) {
-        data.neurio.submeters = values.submeters;
-      }
-      bulk.push(data);
-      // console.log(event);
-      // console.log(values);
-      // console.log(data);
-      // return;
-    }
-    // console.log(cumulative);
-    if (bulk.length > 0) {
-      const result = await c8.type(sampleType).bulk(bulk)
-      if (result.errors) {
-        const messages = [];
-        for (var i=0; i<result.items.length; i++) {
-          if (result.items[i].index.error) {
-            messages.push(i + ': ' + result.items[i].index.error.reason);
-          }
-        }
-        throw(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
-      }
-      else {
-        sampleResults += result.items.length;
-      }
-      console.log('Indexed ' + result.items.length + ' power readings in ' + result.took + ' ms.');
-      bulk = null;
-      if (events.length == perPage) {
-        // page was full, request the next page (recursion!)
-        page++;
-        if (page <= MAX_PAGES) {
-          sampleResults += await getSamplesHistoryPage(c8, client, sensorId, start, end, granularity, frequency, perPage, page);
-        }
-      }
-    }
-    else {
-      console.log('No power readings indexed.');
-    }
-  }
-  catch(e) {
-    console.error('Error indexing data');
-    throw new Error(e);
-  }
-  return sampleResults
-}
-
-getEnergyStats = async (c8, client, sensorId, start, end, granularity, frequency) => {
-  const energyType = adapter.types[2].name;
-  let statsResults = 0
-  try {
-    const stats = await client.stats(sensorId, start, end, granularity, frequency)
-    let bulk = [];
-    for (values of stats) {
-      let st = new Date(values.start);
-      const start = moment(st.getTime());
-      let et = new Date(values.end);
-      // let consumption = values.consumptionEnergy || 0;
-      // if (values.generationEnergy) {
-      //   consumption -= values.generationEnergy;
-      // }
-      // const logStr = values.start + ' ' + consumption + ' Ws';
-      // console.log(logStr);
-      bulk.push({index: {_index: c8.type(energyType)._index, _id: st}});
-      let data = {
-        "@timestamp": st,
-        "ecs": {
-          "version": '1.6.0'
-        },
-        "event": {
-          "created": st,
-          "dataset": "neurio.energy_stats",
-          "duration": (et.getTime() - st.getTime()) * 1E6, // ms to ns
-          "end": et,
-          "ingested": new Date(),
-          "kind": "metric",
-          "module": "neurio",
-          "original": JSON.stringify(values),
-          "start": st,
-        },
-        "date_details": {
-          "year": start.format('YYYY'),
-          "month": {
-            "number": start.format('M'),
-            "name": start.format('MMMM'),
-          },
-          "week_number": start.format('W'),
-          "day_of_year": start.format('DDD'),
-          "day_of_month": start.format('D'),
-          "day_of_week": {
-            "number": start.format('d'),
-            "name": start.format('dddd'),
-          }
-        },
-        "time_slice": time2slice(start),
-        "neurio": {
-          "energy": {
-            "consumption": values.consumptionEnergy || null,
-            "generation": values.generationEnergy || null,
-            "imported": values.importedEnergy || null,
-            "exported": values.exportedEnergy || null,
-          },
-        }
-      };
-      if (values.submeters) {
-        data.neurio.submeters = values.submeters;
-      }
-      bulk.push(data);
-      // console.log(data['@timestamp']);
-    }
-    if (bulk.length > 0) {
-      // console.log(JSON.stringify(bulk, null, 1));
-      const result = await c8.type(energyType).bulk(bulk)
-      if (result.errors) {
-        const messages = [];
-        for (var i=0; i<result.items.length; i++) {
-          if (result.items[i].index.error) {
-            messages.push(i + ': ' + result.items[i].index.error.reason);
-          }
-        }
-        throw(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
-      }
-      else {
-        statsResults += result.items.length
-      }
-      console.log('Indexed ' + result.items.length + ' energy stats in ' + result.took + ' ms.');
-      bulk = null;
-    }
-    else {
-      console.log('No energy stats indexed.');
-    }
-  }
-  catch(e) {
-    throw new Error(e);
-  }
-  return statsResults
-}
-
-function time2slice(t) {
-  // creates a time_slice from a moment object
-  let hour = t.format('H');
-  let minute = (5 * Math.floor(t.format('m') / 5 )) % 60;
-  let idTime = parseInt(hour) + parseInt(minute)/60;
-  let time_slice = {
-    id: Math.round((idTime + (idTime >= 4 ? -4 : 20)) * 12),
-    name: [hour, minute].join(':'),
-    start_hour: parseInt(hour)
-  };
-  if (minute < 10) {
-    time_slice.name = [hour, '0' + minute].join(':');
-  }
-  return time_slice;
-}
-
-module.exports = adapter;
