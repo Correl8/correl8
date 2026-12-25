@@ -8,7 +8,10 @@
     "adapters"
   ],
   "scripts": {
-    "test": "npm test --workspaces --if-present"
+    "start": "npm start -w packages/server",
+    "test": "npm test --workspaces --if-present && npm run test:scripts",
+    "test:elastic": "npm run test:elastic -w packages/core && TZ=Europe/Helsinki node --test scripts/test/repair.elastic.js",
+    "test:scripts": "TZ=Europe/Helsinki node --test scripts/test/*.test.js"
   },
   "engines": {
     "node": ">=22.13"
