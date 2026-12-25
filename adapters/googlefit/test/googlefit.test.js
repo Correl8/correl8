@@ -139,7 +139,7 @@ test('too many requests is an error, not a source to skip: the period is asked f
   const result = await run([list(heart, places), limited, { url: dataOf(places), body: {} }], { world })
   assert.equal(result.status, 'partial')
   assert.deepEqual(result.errors.map(({ stream }) => stream), [heart.dataStreamId])
-  assert.equal(world.store.progress('googlefit', heart.dataStreamId).cursor, undefined)
+  assert.deepEqual(world.store.progress('googlefit', heart.dataStreamId).cursor, new Date('2026-06-01T12:00:00+03:00')) // where it began
   assert.equal(asked(result, places).length, 48)
 })
 

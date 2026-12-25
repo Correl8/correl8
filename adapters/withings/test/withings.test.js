@@ -91,7 +91,7 @@ test('if the details fail, the night is read again next time', async () => {
   assert.equal(run.status, 'partial')
   assert.match(run.errors[0].error.message, /too many requests/)
   assert.deepEqual(run.docs['withings-sleep-summary'], {})
-  assert.equal(run.world.store.progress('withings', 'sleep').cursor, undefined)
+  assert.deepEqual(run.world.store.progress('withings', 'sleep').cursor, adapter.window.start.date) // where it began
   assert.ok(run.world.store.progress('withings', 'measure').cursor)
 })
 
