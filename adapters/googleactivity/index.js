@@ -201,11 +201,11 @@ adapter.importData = async (c8, conf, opts) => {
         results = [];
         driveStream.pipe(
           tar.x({filter: (path, entry) => {
-            if (path.indexOf('MyActivity.json') > 0) {
-              // console.log('Processing ' + path);
+            if (path.indexOf('MyActivity.json') >= 0) {
+              console.log('Processing ' + path);
               return true;
             }
-            // console.log('Skipping ' + path);
+            console.log('Skipping ' + path);
             return false;
           }})
         )
@@ -214,6 +214,7 @@ adapter.importData = async (c8, conf, opts) => {
             entryErrors++;
           })
           .on('entry', (substream) => {
+            console.log(substream)
             fileActions = 0;
             let jsonstream = StreamValues.withParser();
             let bulk = [];
@@ -238,6 +239,7 @@ adapter.importData = async (c8, conf, opts) => {
                 // throw new Error(error);
               })
               .on('data', (data) => {
+                console.log(data)
                 if (data.value && data.value.length) {
                   bulk = [];
                   for (var i=0; i<data.value.length; i++) {
@@ -305,6 +307,7 @@ adapter.importData = async (c8, conf, opts) => {
           .on('end', () => {
             // console.log('end');
             Promise.all(results).then((res) => {
+              console.log(res)
               if (entryErrors > 0) {
                 reject('Partly indexed ' + file.name + '. ' + totalActions + ' activities and ' + entryErrors + ' errors');
               }
