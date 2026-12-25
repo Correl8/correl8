@@ -113,14 +113,14 @@ adapter.importData = function(c8, conf, opts) {
         '&restrict_begin=' + firstDate.toISOString().substring(0, 10) +
         '&restrict_end=' + lastDate.toISOString().substring(0, 10);
       let cookieJar = request.jar();
-      // console.log(url);
+      // Never print the URL: it contains the API key.
       request({url: url, jar: cookieJar}, function(error, response, body) {
         if (error || !response || !body) {
           // console.warn('Error getting data: ' + JSON.stringify(response.body));
         }
         // console.log(body);
         let obj = JSON.parse(body);
-        // console.log(obj);
+        console.log(obj);
         let data = obj.rows;
         if (data && data.length) {
           let bulk = [];
