@@ -6,7 +6,8 @@ module.exports = {
     script: 'packages/server/server.js',
     cwd: __dirname,
     env: { NODE_ENV: 'production', TZ: 'Europe/Helsinki' },
-    kill_timeout: 40_000, // running imports get time to stop
+    treekill: false, // pm2 would stop running imports at once; the server gives them time
+    kill_timeout: 60_000, // running imports get time to stop and to save a renewed sign-in
     max_memory_restart: '500M',
   }],
 }
