@@ -13,16 +13,18 @@ const knownOpts = {
   'help': Boolean,
   'initialize': Boolean,
   'clear': Boolean,
+  'delete': Boolean,
   'from': Date,
   'to': Date
 },
 shortHands = {
+  'a': ['--adapter'],
+  's': ['--settings'],
   'h': ['--help'],
   'i': ['--initialize'],
   'c': ['--clear'],
-  'u': ['--url'],
+  'd': ['--delete'],
   'f': ['--from'],
-  's': ['--settings'],
   't': ['--to']
 },
 description = {
@@ -31,36 +33,42 @@ description = {
   'help': ' Display this usage text and exit',
   'init': ' Create the index and exit',
   'clear': ' Clear all data in the index',
+  'delete': ' Delete data in the index (can be used with --from and --to)',
   'from': ' Start date as YYYY-MM-DD',
   'to': ' End date as YYYY-MM-DD'
 },
 options = nopt(knownOpts, shortHands, process.argv, 2);
-if (!options['adapter']) {
-  console.error('Required parameter missing: adapter');
+if (options['help']) {
+  console.log('Usage: ');
+  console.log(noptUsage(knownOpts, shortHands, description));
+  process.exit()
 }
-var firstDate = options['from'] || null;
-var lastDate = options['to'] || null;
-var adapter = require(options['adapter']);
-var types = adapter.types;
-var c8array = [];
+else if (!options['adapter']) {
+  console.error('Required parameter missing: adapter');
+  console.log('Usage: ');
+  console.log(noptUsage(knownOpts, shortHands, description));
+  process.exit()
+}
+let firstDate = options['from'] || null;
+let lastDate = options['to'] || null;
+const adapter = require(options['adapter']);
+const types = adapter.types;
+const c8array = [];
 
 for (let i=0; i<types.length; i++) {
   c8array[i] = new correl8(types[i].name, config.basename, config.elasticOpts);
 }
-var c8 = c8array[0]; // use the first type for config etc.
+const c8 = c8array[0]; // use the first type for config etc.
 
-var lock = '/tmp/correl8-adapter-lock-' + adapter.sensorName; // make configurable?
+// make configurable?
+const lock = '/tmp/correl8-adapter-lock-' + types[0].name;
 
 lockFile.lock(lock, {}, async (er) => {
   if (er) {
     console.error('Lockfile ' + lock + ' exists!');
     process.exit();
   }
-  if (options['help']) {
-    console.log('Usage: ');
-    console.log(noptUsage(knownOpts, shortHands, description));
-  }
-  else if (options['settings']) {
+  if (options['settings']) {
     const res = await c8.config();
     const conf = c8.trimResults(res);
     for (prop in adapter.promptProps.properties) {
@@ -72,7 +80,8 @@ lockFile.lock(lock, {}, async (er) => {
     prompt.message = '';
     prompt.get(adapter.promptProps, (err, result) => {
       if (err) {
-        console.trace(err);
+        throw new Error(err)
+        console.trace();
       }
       else {
         // console.log(c8.config);
@@ -84,6 +93,34 @@ lockFile.lock(lock, {}, async (er) => {
     for (let i=0; i<types.length; i++) {
       const res = await c8array[i].type(types[i].name).clear();
       console.log('Index for type ' + types[i].name + ' cleared.');
+    }
+  }
+  else if (options['delete']) {
+    for (let i=0; i<types.length; i++) {
+      const q = {range: {}}
+      if (firstDate && lastDate) {
+        q.range['@timestamp'] = {
+          "gte": firstDate.toISOString(),
+          "lte": lastDate.toISOString()
+        }
+      }
+      else if (firstDate) {
+        q.range['@timestamp'] = {
+          "gte": firstDate.toISOString(),
+        }
+      }
+      else if (lastDate) {
+        q.range['@timestamp'] = {
+          "lte": lastDate.toISOString()
+        }
+      }
+      try {
+        const res = await c8array[i].type(types[i].name).deleteByQuery(q);
+        console.log(`Deleted ${res.deleted} items from '${types[i].name}'.`);
+      }
+      catch (error) {
+        throw new Error(error);
+      }
     }
   }
   else if (options['initialize']) {
@@ -103,8 +140,8 @@ lockFile.lock(lock, {}, async (er) => {
       console.log(msg);
       // console.log('Usage: ');
       // console.log(noptUsage(knownOpts, shortHands, description));
-      c8.release();
-      process.exit();
+      // c8.release();
+      // process.exit();
     }
     const res = await c8.config();
     var conf = c8.trimResults(res);
@@ -117,7 +154,6 @@ lockFile.lock(lock, {}, async (er) => {
       catch (error) {
         console.error(error);
       }
-      c8.release();
     }
     else {
       var msg = 'Configure first! Run\n node ' + process.argv[1] +
@@ -125,9 +161,11 @@ lockFile.lock(lock, {}, async (er) => {
       console.log(msg);
       // console.log('Usage: ');
       // console.log(noptUsage(knownOpts, shortHands, description));
-      c8.release();
     }
   }
+  // for (let i=0; i<types.length; i++) {
+  //   c8array[i].release();
+  // }
   lockFile.unlock(lock, (er) => {
     if (er) {
         console.error('Cannot release lockfile ' + lock + '!');

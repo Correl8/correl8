@@ -5,14 +5,12 @@
   "main": "app.js",
   "dependencies": {
     "@elastic/elasticsearch": "latest",
-    "correl8": "latest",
+    "correl8": "^0.9.1",
     "lockfile": "latest",
     "nopt": "latest",
     "nopt-usage": "latest",
-    "path": "latest",
     "prompt": "latest"
   },
-  "devDependencies": {},
   "scripts": {
     "start": "node --harmony app.js"
   },
