@@ -18,9 +18,16 @@ export const MEASURES = {
   77: 'Hydration', // kg
   88: 'Bone Mass', // kg
   91: 'Pulse Wave Velocity', // m/s
+  123: 'VO2 Max', // ml/min/kg
+  155: 'Vascular Age',
+  168: 'Extracellular Water', // kg
+  169: 'Intracellular Water', // kg
+  170: 'Visceral Fat',
+  226: 'Basal Metabolic Rate',
+  227: 'Metabolic Age',
 }
 
-export const STATES = ['awake', 'light', 'deep', 'REM']
+export const STATES = { 0: 'awake', 1: 'light', 2: 'deep', 3: 'REM', 4: 'manual', 5: 'unspecified', 15: 'out of bed' }
 
 /** Values measured during the night: name in the API and in the index, and name in event.dataset. */
 export const SERIES = {

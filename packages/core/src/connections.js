@@ -39,6 +39,10 @@ export class Connections {
     this.#http = createHttp({ fetch, attempts: 1, timeout: 30_000, delay })
   }
 
+  get redirectUri() {
+    return this.#redirectUri
+  }
+
   #provider(id) {
     const provider = this.#providers[id]
     if (!provider) throw new SettingsError(`Unknown connection "${id}"`)

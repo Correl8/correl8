@@ -3,6 +3,7 @@ export { defineAdapter, duration, parseSettings, resolveSettings } from './adapt
 export { buildDocument, dateDetails, timeSlice } from './document.js'
 export { createContext, createReceiver, runAdapter } from './engine.js'
 export { CLIENT_SETTINGS, Connections, ownerOf } from './connections.js'
+export { describeAdapter, HEALTH } from './health.js'
 export { Store } from './store.js'
 export { createHttp } from './http.js'
 export { describeError, Logger } from './log.js'

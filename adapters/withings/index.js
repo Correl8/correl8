@@ -182,7 +182,7 @@ async function importSleep(ctx) {
       const { series } = await call(ctx, '/v2/sleep', {
         action: 'get', startdate: night.startdate, enddate: night.enddate, data_fields: Object.keys(SERIES).join(','),
       })
-      await ctx.index('withings-sleep', (series ?? []).flatMap((part) => [...sleepEvents(part)]))
+      await ctx.index('withings-sleep', [series ?? []].flat().flatMap((part) => [...sleepEvents(part)]))
     }
     await ctx.index('withings-sleep-summary', nights.map(summaryEvent))
   }

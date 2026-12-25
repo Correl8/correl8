@@ -19,4 +19,18 @@ export const PROVIDERS = Object.freeze({
     isRevoked: (answer) => /refresh_token/i.test(answer.error ?? ''),
     refuses: (status, body) => status === 401 || body?.status === 401,
   },
+  netatmo: {
+    title: 'Netatmo',
+    authorizeUrl: 'https://api.netatmo.com/oauth2/authorize',
+    tokenUrl: 'https://api.netatmo.com/oauth2/token',
+    // 2: invalid access token, 3: expired. Both come with status 401 or 403.
+    refuses: (status, body) => [401, 403].includes(status) && [2, 3].includes(body?.error?.code),
+    isRevoked: (answer) => answer.error?.code === 30,
+  },
+  oura: {
+    title: 'Oura',
+    authorizeUrl: 'https://cloud.ouraring.com/oauth/authorize',
+    tokenUrl: 'https://api.ouraring.com/oauth/token',
+    isRevoked: (answer) => /already used or revoked/i.test(JSON.stringify(answer)),
+  },
 })
