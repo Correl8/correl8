@@ -43,7 +43,8 @@ export default defineAdapter({
 
 Import what happened from `ctx.from` up to `ctx.to`, and return when it is stored. Throw if something
 fails: progress then stays where it was, and the next run asks for the same period. Never catch an
-error only to log it.
+error only to log it. Return `false` if something is left for the next run (what, is for `ctx.state` to
+remember); `run --all` then goes on.
 
 | | |
 |---|---|
@@ -54,7 +55,7 @@ error only to log it.
 | `ctx.api(url, init)` | `json` with the access token of the connection |
 | `ctx.index(name, events)` | stores events; any number at a time |
 | `ctx.replaceAll(name, events, { gte, lt })` | when the events are everything the source has: stores them and deletes the other documents. With a period, only those whose `@timestamp` is in it. Fails rather than deletes if more than a third of the index (and more than 10) would go |
-| `ctx.remove(name, { field: values })` | deletes what the source says is gone |
+| `ctx.remove(name, { field: values }, { gte, lt, except })` | deletes what the source says is gone. If given: only in this period, and not the documents with the ids in `except`. No limit, so be sure |
 | `ctx.state.get()`, `ctx.state.set(value)` | a small JSON value per stream, saved only if the import succeeds |
 | `ctx.log` | `debug`, `info`, `warn`, `error`. Secrets are hidden. Don't log personal data |
 | `ctx.now()`, `ctx.signal` | the time of the run; aborted when time is up |

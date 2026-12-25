@@ -98,7 +98,7 @@ async function getJson(ctx, url) {
     }
     if (!response.ok) throw new Error(`Expenses: the page answered with status ${response.status}`)
     const text = await response.text()
-    if (!text) return undefined
+    if (!text) throw new Error('Expenses: the page gave an empty answer') // without expenses it gives an empty list
     try {
       return JSON.parse(text)
     } catch {

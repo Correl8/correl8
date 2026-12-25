@@ -7,6 +7,7 @@ import { defineAdapter, HttpError } from 'correl8'
 import dayjs from 'dayjs'
 
 const API = 'https://www.googleapis.com/calendar/v3'
+const INDEX = 'googlecalendar-event'
 const DAYS_AHEAD = 366 // repeating events without an end would go on for years
 const LOOK_AHEAD_EVERY = 7 // days
 
@@ -63,7 +64,7 @@ export default defineAdapter({
   description: 'Events from all your calendars, up to a year ahead',
   connection: { provider: 'google', scopes: ['https://www.googleapis.com/auth/calendar.readonly'] },
   indices: {
-    'googlecalendar-event': {
+    [INDEX]: {
       calendarevent: {
         ...FIELDS, calendar: 'keyword', calendarId: 'keyword', analyzedSummary: 'text', durationSeconds: 'long',
       },
@@ -81,7 +82,8 @@ export default defineAdapter({
   },
 
   async import(ctx) {
-    const until = dayjs(ctx.to).add(DAYS_AHEAD, 'day')
+    const now = dayjs(ctx.now())
+    const until = now.add(DAYS_AHEAD, 'day')
     const state = ctx.state.get() ?? {}
     let last
     try {
@@ -102,26 +104,35 @@ export default defineAdapter({
     let { horizon } = state
     if (!state.syncToken) {
       horizon = until
+      // Google doesn't say what was deleted since the last time. Only from then on: what it no longer has of
+      // earlier years is history, and worth keeping.
+      const since = dayjs(state.read ?? now)
+      const except = last.events.filter((event) => !event.start.isBefore(since)).map((event) => event.id)
+      await ctx.remove(INDEX, { 'calendarevent.calendarId': ctx.stream.key }, { gte: since.toISOString(), except })
     } else if (until.diff(horizon, 'day') >= LOOK_AHEAD_EVERY) {
       await importEvents(ctx, { timeMin: dayjs(horizon).toISOString(), timeMax: until.toISOString() }, until)
       horizon = until
     }
-    ctx.state.set({ syncToken: last.nextSyncToken, horizon: dayjs(horizon).toISOString() })
+    ctx.state.set({ syncToken: last.nextSyncToken, horizon: dayjs(horizon).toISOString(), read: now.toISOString() })
   },
 })
 
+/** Stores the events of an answer. Returns its last page, with all the events that were stored. */
 async function importEvents(ctx, query, until) {
+  const all = []
   const url = `${API}/calendars/${encodeURIComponent(ctx.stream.key)}/events`
-  return eachPage(ctx, url, { singleEvents: true, maxResults: 2500, ...query }, async (page) => {
-    const gone = page.items.filter((event) => event.status === 'cancelled').map((event) => event.id)
-    const events = page.items.filter((event) => event.status !== 'cancelled' && event.eventType !== 'birthday')
+  const last = await eachPage(ctx, url, { singleEvents: true, maxResults: 2500, ...query }, async (page) => {
+    const valid = page.items.filter((event) => event.status !== 'cancelled' && event.eventType !== 'birthday')
       .map((event) => toEvent(event, ctx.stream))
-      .filter((event) => event.start.isBefore(until))
-    if (gone.length) {
-      await ctx.remove('googlecalendar-event', { 'calendarevent.id': gone, 'calendarevent.calendarId': ctx.stream.key })
-    }
-    await ctx.index('googlecalendar-event', events)
+    const events = valid.filter((event) => event.start.isBefore(until))
+    const gone = page.items.filter((event) => event.status === 'cancelled').map((event) => event.id)
+    // Moved to a day that is too far away: the old day isn't right any more
+    if (query.syncToken) gone.push(...valid.filter((event) => !events.includes(event)).map((event) => event.data.calendarevent.id))
+    if (gone.length) await ctx.remove(INDEX, { 'calendarevent.id': gone, 'calendarevent.calendarId': ctx.stream.key })
+    await ctx.index(INDEX, events)
+    all.push(...events)
   })
+  return { ...last, events: all }
 }
 
 /** Calls `use` for each page, and returns the last one. */

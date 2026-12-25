@@ -9,13 +9,16 @@ import { MEASURES, NIGHT_FIELDS, SERIES, STATES, SUMMARY_FIELDS } from './fields
 
 const API = 'https://wbsapi.withings.net'
 const MINUTES = 5
+const NIGHTS = 100 // in one run: each takes a request, and Withings allows 120 in a minute
+const NIGHTS_TIME = 5 * 60e3
 const seconds = (date) => Math.floor(date.getTime() / 1000)
 const fromSeconds = (value) => dayjs(value * 1000)
 
 /** One weighing or measurement, with one or more values. */
 export function measureEvent(group, updated) {
-  const named = Object.fromEntries(group.measures.map(({ type, value, unit }) => [
-    MEASURES[type] ?? `type_${type}`, Number(`${value}e${unit}`),
+  // Some scales measure arms and legs one by one, and tell which with a position
+  const named = Object.fromEntries(group.measures.map(({ type, value, unit, position }) => [
+    (MEASURES[type] ?? `type_${type}`) + (position === undefined ? '' : `_${position}`), Number(`${value}e${unit}`),
   ]))
   return {
     id: `${group.date}-${group.grpid}-${group.category}`,
@@ -29,7 +32,7 @@ export function measureEvent(group, updated) {
         updatetime: fromSeconds(updated).toISOString(),
         category: group.category,
         group_id: group.grpid,
-        measures: group.measures.map(({ type, value, unit }) => ({ type, value, unit })),
+        measures: group.measures.map(({ type, value, unit, position }) => ({ type, value, unit, position })),
         ...(group.comment && { comment: group.comment }),
         ...named,
       },
@@ -134,7 +137,7 @@ export default defineAdapter({
     'withings-measure': {
       withings: {
         updatetime: 'date', category: 'keyword', group_id: 'long', comment: 'keyword',
-        measures: { value: 'float', type: 'integer', unit: 'integer' },
+        measures: { value: 'float', type: 'integer', unit: 'integer', position: 'integer' },
         ...Object.fromEntries(Object.values(MEASURES).map((name) => [name, 'float'])),
       },
     },
@@ -176,17 +179,48 @@ async function importMeasures(ctx) {
 
 async function importSleep(ctx) {
   const query = { action: 'getsummary', lastupdate: seconds(ctx.from), data_fields: SUMMARY_FIELDS.join(',') }
-  for await (const page of pages(ctx, '/v2/sleep', query)) {
-    const nights = page.series ?? []
-    for (const night of nights) {
-      const { series } = await call(ctx, '/v2/sleep', {
-        action: 'get', startdate: night.startdate, enddate: night.enddate, data_fields: Object.keys(SERIES).join(','),
-      })
-      await ctx.index('withings-sleep', [series ?? []].flat().flatMap((part) => [...sleepEvents(part)]))
+  const nights = []
+  for await (const page of pages(ctx, '/v2/sleep', query)) nights.push(...page.series ?? [])
+  await ctx.index('withings-sleep-summary', nights.map(summaryEvent))
+
+  // The details of the nights that there is no time for now wait for the next run
+  const waiting = [...new Set([
+    ...ctx.state.get()?.nights ?? [], ...nights.map(({ startdate, enddate }) => `${startdate}-${enddate}`),
+  ])]
+  const started = ctx.now()
+  let done = 0
+  while (done < Math.min(waiting.length, NIGHTS) && ctx.now() - started < NIGHTS_TIME) {
+    try {
+      await importNight(ctx, ...waiting[done].split('-').map(Number))
+    } catch (error) {
+      if (!(error instanceof BusyError) || !done) throw error
+      break
     }
-    await ctx.index('withings-sleep-summary', nights.map(summaryEvent))
+    done += 1
+  }
+  ctx.state.set({ nights: waiting.slice(done) })
+  if (done < waiting.length) ctx.log.info(`${waiting.length - done} nights are left for the next run`)
+  return done === waiting.length
+}
+
+async function importNight(ctx, startdate, enddate) {
+  const { series } = await call(ctx, '/v2/sleep', {
+    action: 'get', startdate, enddate, data_fields: Object.keys(SERIES).join(','),
+  })
+  const events = [series ?? []].flat().flatMap((part) => [...sleepEvents(part)])
+  await ctx.index('withings-sleep', events)
+  // Withings may look at a night again and move its states. Those stored before have to go, or the night would
+  // be longer than it was. By model, because another device can have slept beside this one.
+  const states = events.filter((event) => event.kind === 'state')
+  const models = [...new Set(states.map((event) => event.data.withings.model).filter(Boolean))]
+  if (models.length) {
+    await ctx.remove('withings-sleep', { 'event.dataset': 'withings.sleep.state', 'withings.model': models }, {
+      gte: fromSeconds(startdate).toISOString(), lt: fromSeconds(enddate).toISOString(), except: states.map((event) => event.id),
+    })
   }
 }
+
+class BusyError extends Error {}
 
 async function* pages(ctx, path, query) {
   let offset
@@ -199,7 +233,7 @@ async function* pages(ctx, path, query) {
 
 async function call(ctx, path, query) {
   const answer = await ctx.api(`${API}${path}`, { method: 'POST', body: new URLSearchParams(query) })
-  if (answer.status === 601) throw new Error('Withings: too many requests, will go on next time')
+  if (answer.status === 601) throw new BusyError('Withings: too many requests, will go on next time')
   if (answer.status !== 0) throw new Error(`Withings: status ${answer.status} ${answer.error ?? ''}`.trim())
   return answer.body
 }

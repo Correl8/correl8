@@ -90,9 +90,55 @@ test('if the details fail, the night is read again next time', async () => {
   const run = await testRun(adapter, { responses: failing })
   assert.equal(run.status, 'partial')
   assert.match(run.errors[0].error.message, /too many requests/)
-  assert.deepEqual(run.docs['withings-sleep-summary'], {})
   assert.deepEqual(run.world.store.progress('withings', 'sleep').cursor, adapter.window.start.date) // where it began
   assert.ok(run.world.store.progress('withings', 'measure').cursor)
+  const next = await testRun(adapter, { responses: answers({ nights: [night] }), world: run.world })
+  assert.equal(next.status, 'ok')
+  assert.equal(Object.keys(next.docs['withings-sleep']).length, 5)
+})
+
+test('years of nights are imported a hundred at a time, and Withings may say that it is enough', async () => {
+  const nights = Array.from({ length: 250 }, (_, i) => ({ ...night, id: i, startdate: night.startdate - i * 86400, enddate: night.enddate - i * 86400 }))
+  const read = []
+  let allowed = Infinity
+  const responses = [answers()[0], { url: `${API}/v2/sleep`, body: ({ form }) => {
+    if (form.action === 'getsummary') return reply({ series: read.length ? [] : nights })
+    if (allowed-- <= 0) return { status: 601 }
+    read.push(Number(form.startdate))
+    return reply({ series: [] })
+  } }]
+  let run = await testRun(adapter, { responses })
+  assert.deepEqual([run.status, run.more, read.length], ['ok', true, 100])
+  assert.equal(Object.keys(run.docs['withings-sleep-summary']).length, 250)
+  allowed = 30
+  run = await testRun(adapter, { responses, world: run.world })
+  assert.deepEqual([run.status, run.more, read.length], ['ok', true, 130])
+  run = await testRun(adapter, { responses, world: run.world }) // nothing is allowed any more
+  assert.deepEqual([run.status, run.errors.length], ['partial', 1])
+  allowed = Infinity
+  run = await testRun(adapter, { responses, world: run.world })
+  run = await testRun(adapter, { responses, world: run.world })
+  assert.deepEqual([run.status, run.more, read.length], ['ok', false, 250])
+  assert.deepEqual(read, nights.map(({ startdate }) => startdate))
+})
+
+test('a night that Withings has looked at again doesn\'t get longer', async () => {
+  const states = (run) => Object.values(run.docs['withings-sleep']).filter((doc) => doc.event.kind === 'state')
+  const other = { ...part, model: 'Another device', startdate: part.startdate + 60, hr: {}, snoring: {} }
+  const first = await testRun(adapter, { responses: answers({ nights: [night], series: [part, other] }) })
+  assert.equal(states(first).length, 6)
+  const corrected = { ...part, startdate: part.startdate + 120 }
+  const second = await testRun(adapter, { responses: answers({ nights: [night], series: [corrected] }), world: first.world })
+  assert.deepEqual(states(second).filter((doc) => doc.withings.model === part.model).map((doc) => doc.event.start.slice(11, 16)).sort(), ['23:14', '23:15', '23:20'])
+  assert.equal(states(second).filter((doc) => doc.withings.model === other.model).length, 3)
+})
+
+test('values of arms and legs are kept apart', async () => {
+  const measures = [2, 3].map((position) => ({ type: 174, value: position * 1000, unit: -3, position }))
+  const run = await testRun(adapter, { responses: answers({ measures: [group(7, { measures })] }) })
+  const { withings } = Object.values(run.docs['withings-measure'])[0]
+  assert.deepEqual(withings.measures.map(({ position }) => position), [2, 3])
+  assert.deepEqual(Object.entries(withings).filter(([name]) => /_[23]$/.test(name)).map(([, value]) => value), [2, 3])
 })
 
 test('an old token, which Withings reports in the body, is replaced', async () => {

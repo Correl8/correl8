@@ -83,6 +83,22 @@ test('a forgotten sync token leads to reading everything', async () => {
   assert.equal(second.world.store.progress('googlecalendar', home.id).state.syncToken, 'new')
 })
 
+test('what was deleted while the token was forgotten goes, but not what Google has dropped of the past', async () => {
+  const before = [event('old', '2020-01-01', '2020-01-02'), event('kept', '2026-07-01', '2026-07-02'), event('cancelled', '2026-07-03', '2026-07-04'), event('yesterday', '2026-06-20', '2026-06-21')]
+  const first = await run([{ url: eventsOf(home), body: { items: before, nextSyncToken: 'old' } }])
+  const second = await run([
+    { url: (u) => u.searchParams.get('syncToken') === 'old', status: 410, body: '' },
+    { url: eventsOf(home), body: { items: [before[1]], nextSyncToken: 'new' } },
+  ], { world: first.world, now: '2026-06-25T12:00:00+03:00' })
+  assert.deepEqual(Object.keys(docsOf(second)).sort(), [link('kept'), link('old')])
+})
+
+test('an event that is moved more than a year ahead leaves its old day', async () => {
+  const first = await run([{ url: eventsOf(home), body: { items: [event('a', '2026-07-01', '2026-07-02')], nextSyncToken: 's1' } }])
+  const second = await run([{ url: eventsOf(home), body: { items: [event('a', '2028-07-01', '2028-07-02')], nextSyncToken: 's2' } }], { world: first.world })
+  assert.deepEqual(docsOf(second), {})
+})
+
 test('events over a year ahead are left out until their time comes', async () => {
   const yearly = [event('soon', '2027-06-10', '2027-06-11'), event('far', '2027-06-20', '2027-06-21')]
   const first = await run([{ url: eventsOf(home), body: { items: yearly, nextSyncToken: 's1' } }])

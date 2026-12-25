@@ -107,6 +107,16 @@ test('tags given for the same moment are all kept, with the same ids in any orde
   assert.deepEqual(ids(tag('c'), tag('b'), tag('a'), tag('b')), expected) // b came on two pages
 })
 
+test('a night whose beginning was corrected replaces the earlier one, with its values', async () => {
+  const first = await testRun(adapter, { now: NOW, ...recent, responses: answers({ sleep: [night] }) })
+  const moved = { ...night, bedtime_start: '2026-06-14T23:15:00+03:00' }
+  const second = await testRun(adapter, { now: NOW, ...recent, world: first.world, responses: answers({ sleep: [moved] }) })
+  assert.deepEqual(Object.keys(second.docs['oura-sleep']), [String(ms(moved.bedtime_start))])
+  assert.equal(Object.keys(first.docs['oura-sleep-phase']).length, night.sleep_phase_5_min.length)
+  assert.deepEqual(Object.values(second.docs['oura-sleep-phase']).map((doc) => doc.event.start.slice(11, 16)).at(-1), '23:20')
+  assert.equal(Object.keys(second.docs['oura-hr']).length, 2)
+})
+
 test('all pages are read', async () => {
   const day = (n) => ({ id: `d${n}`, day: `2026-06-1${n}`, score: 80, timestamp: `2026-06-1${n}T00:00:00+00:00` })
   const run = await testRun(adapter, { now: NOW, ...recent, responses: [

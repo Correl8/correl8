@@ -84,7 +84,7 @@ test('both forms of an answer give the same samples', () => {
 
 test('a sample has the names of a reading, and nothing that isn\'t known about the past', () => {
   const event = sampleEvent(station(), at('2025-10-26T03:30:00+02:00'), { temperature: 0, co2: null, humidity: 40, noise: 35, pressure: 1013 })
-  assert.equal(event.id, '2025-10-26T03:30:00+02:00-70:ee:50:00:00:01') // the second 3:30 of that night
+  assert.equal(event.id, '2025-10-26T03:30:00+02:00-70:ee:50:00:00:01-30min') // the second 3:30 of that night
   assert.deepEqual(event.data.netatmo.dashboard_data, { time_utc: Date.parse('2025-10-26T01:30:00Z'), Temperature: 0, Humidity: 40, Noise: 35, Pressure: 1013 })
   assert.equal(event.data.netatmo.module_name, 'Indoor')
   assert.equal(event.end.diff(event.start, 'minute'), 30)
@@ -98,7 +98,7 @@ test('a station and a module: history and the present, each asked for what it me
     assert.equal(run.status, 'ok')
     const docs = run.docs.netatmo
     assert.equal(Object.keys(docs).length, 2 * 25 + 2)
-    assert.equal(docs['2026-06-15T11:30:00+03:00-02:00:00:00:00:01'].netatmo.dashboard_data.Humidity, 20)
+    assert.equal(docs['2026-06-15T11:30:00+03:00-02:00:00:00:00:01-30min'].netatmo.dashboard_data.Humidity, 20)
     assert.equal(docs['2026-06-15T11:50:07+03:00-02:00:00:00:00:01'].netatmo.rf_status, 70)
     const [main] = measureRequests(run, '70:ee:50:00:00:01')
     assert.equal(main.query.type, 'temperature,co2,humidity,noise,pressure')
@@ -114,9 +114,18 @@ test('rain and wind get their names, and an unknown kind of data is left out of 
   const wind = outdoor({ _id: '06:00:00:00:00:01', module_name: 'Wind', data_type: ['Wind', 'Sunshine'], dashboard_data: undefined, last_message: undefined })
   const rain = outdoor({ _id: '05:00:00:00:00:01', module_name: 'Rain', data_type: ['Rain'], dashboard_data: undefined, last_message: undefined })
   const run = await testRun(adapter, { now: NOW, ...near, responses: answers([station([wind, rain])], history()) })
-  const doc = (id) => run.docs.netatmo[`2026-06-15T11:00:00+03:00-${id}`].netatmo.dashboard_data
+  const doc = (id) => run.docs.netatmo[`2026-06-15T11:00:00+03:00-${id}-30min`].netatmo.dashboard_data
   assert.deepEqual(Object.keys(doc('06:00:00:00:00:01')), ['time_utc', 'WindStrength', 'WindAngle', 'GustStrength', 'GustAngle'])
   assert.deepEqual(Object.keys(doc('05:00:00:00:00:01')), ['time_utc', 'Rain', 'sum_rain'])
+})
+
+test('a reading at a full half hour is not replaced by the mean of that half hour', async () => {
+  const exact = station([])
+  exact.dashboard_data = { ...exact.dashboard_data, time_utc: at('2026-06-15T11:30:00+03:00') }
+  const first = await testRun(adapter, { now: NOW, ...near, responses: answers([exact], history()) })
+  const run = await testRun(adapter, { now: '2026-06-15T13:00:00+03:00', ...near, world: first.world, responses: answers([station([])], history()) })
+  assert.ok(run.docs.netatmo['2026-06-15T11:30:00+03:00-70:ee:50:00:00:01'].netatmo.wifi_status)
+  assert.ok(run.docs.netatmo['2026-06-15T11:30:00+03:00-70:ee:50:00:00:01-30min'])
 })
 
 test('a module without data doesn\'t stop anything', async () => {
@@ -179,7 +188,7 @@ test('one module that fails leaves the others alone', async () => {
   ] })
   assert.equal(run.status, 'partial')
   assert.deepEqual(run.errors.map((e) => e.stream), ['02:00:00:00:00:01'])
-  assert.ok(run.docs.netatmo['2026-06-15T11:00:00+03:00-03:00:00:00:00:01'])
+  assert.ok(run.docs.netatmo['2026-06-15T11:00:00+03:00-03:00:00:00:00:01-30min'])
 })
 
 test('an expired token, which Netatmo reports with 403 and a code, is replaced', async () => {

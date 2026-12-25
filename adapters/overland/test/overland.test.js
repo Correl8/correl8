@@ -24,6 +24,13 @@ test('each location gets its own time, slice and original', async () => {
   assert.equal(docs.overland['2026-12-25T11:12:00.000Z'].time_slice.name, '13:10')
 })
 
+test('a trip, a visit and a location of the same second are all kept, also when they are sent again', async () => {
+  const time = '2026-12-25T11:07:00Z'
+  const locations = [place(time), place(time, { type: 'trip', mode: 'walking' }), place(time, { action: 'visit' })]
+  const { docs } = await testReceive(adapter, [{ query, body: { locations } }, { query, body: { locations } }], { settings })
+  assert.deepEqual(Object.keys(docs.overland), ['2026-12-25T11:07:00.000Z', '2026-12-25T11:07:00.000Z-trip', '2026-12-25T11:07:00.000Z-visit'])
+})
+
 test('1,000 locations take two requests to Elasticsearch', async () => {
   const start = Date.parse('2026-12-25T00:00:00Z')
   const { docs, elastic } = await send(Array.from({ length: 1000 }, (_, i) => place(new Date(start + i * 1000).toISOString())))

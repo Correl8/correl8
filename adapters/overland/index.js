@@ -4,11 +4,16 @@ import dayjs from 'dayjs'
 
 const PLACE = { type: 'keyword', geometry: { type: 'keyword', coordinates: 'geo_point' } }
 
-/** One GeoJSON feature. The same id as always: the time in UTC, so that a repeated request changes nothing. */
+/**
+ * One GeoJSON feature. The same id as always: the time in UTC, so that a repeated request changes nothing.
+ * Trips, visits and pauses come among the locations, with times in whole seconds. They get their kind added, or
+ * one of them and a location of the same second would replace each other.
+ */
 export function toEvent(location, { current, trip } = {}) {
   const start = dayjs(location.properties.timestamp)
+  const { type, action } = location.properties
   return {
-    id: start.toISOString(),
+    id: [start.toISOString(), type, action].filter(Boolean).join('-'),
     start,
     module: 'locations',
     dataset: 'overland',

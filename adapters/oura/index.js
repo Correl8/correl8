@@ -10,6 +10,7 @@ const DATE = 'YYYY-MM-DD'
 
 const indexOf = (endpoint) => `oura-${endpoint.replaceAll('_', '-')}`
 const fieldOf = (endpoint) => endpoint.replace(/_(\w)/g, (_, letter) => letter.toUpperCase())
+const idsOf = (events) => events.map((event) => event.id)
 const timeOf = (value) => (value ? dayjs(value) : undefined)
 
 function periodOf(record) {
@@ -137,9 +138,20 @@ export default defineAdapter({
     for (const record of records) {
       for (const [index, event] of seriesEvents(endpoint, record)) (series[index] ??= []).push(event)
     }
-    // The records last: the first run goes on from the newest of them, so their series must be there.
     for (const [index, events] of Object.entries(series)) await ctx.index(index, events)
-    await ctx.index(indexOf(endpoint), toEvents(endpoint, records))
+    const events = toEvents(endpoint, records)
+    await ctx.index(indexOf(endpoint), events)
+
+    // The ids are made of the start. If that was corrected, what was stored before has to go.
+    const ids = records.map((record) => record.id).filter(Boolean)
+    const moved = ids.length && await ctx.remove(indexOf(endpoint), { [`${fieldOf(endpoint)}.id`]: ids }, { except: idsOf(events) })
+    if (!moved) return
+    for (const [index, values] of Object.entries(series)) {
+      const times = values.flatMap(({ start, end }) => [start.valueOf(), end.valueOf()])
+      await ctx.remove(index, { 'event.dataset': [...new Set(values.map((event) => event.dataset))] }, {
+        gte: new Date(Math.min(...times)).toISOString(), lt: new Date(Math.max(...times)).toISOString(), except: idsOf(values),
+      })
+    }
   },
 })
 

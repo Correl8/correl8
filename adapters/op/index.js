@@ -75,8 +75,8 @@ export function toEvent(row) {
  * One payment order can give several rows with the same archive id, so rows that look the same are
  * numbered. An export contains whole days, so the numbers agree in overlapping files.
  *
- * Until 2026 the id was the name of the file and the number of the row. Those documents keep their
- * ids: importing such an old file again would store its rows a second time.
+ * Until 2026 the id was the name of the file and the number of the row. scripts/repair/op-ids.js gives
+ * those documents these ids.
  */
 export function toEvents(rows) {
   const counts = new Map()

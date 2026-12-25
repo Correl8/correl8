@@ -20,7 +20,8 @@ export const settings = (columns) => ({
 })
 
 /**
- * The rows under the headings, up to the first one where the column `needs` is empty.
+ * The rows under the headings, except those where the column `needs` is empty: under the table there are often
+ * rows that have only formulas.
  * @param {{headings: number, needs: number, dayOf: (row: Array) => object|undefined}} table
  * @returns {Promise<{row: Array, day: object}[]>}
  */
@@ -30,8 +31,8 @@ export async function readTable(ctx, { headings, needs, dayOf }) {
   const query = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' })
   const { values = [] } = await ctx.api(`${API}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?${query}`)
   const rows = values.slice(headings)
-  const end = rows.findIndex((row) => [undefined, null, ''].includes(row[needs]))
-  return rows.slice(0, end < 0 ? undefined : end).flatMap((row, i) => {
+  return rows.flatMap((row, i) => {
+    if ([undefined, null, ''].includes(row[needs])) return []
     const day = dayOf(row)
     if (day) return [{ row, day }]
     ctx.log.warn(`Row ${headings + i + 1} has no valid date, skipped`)

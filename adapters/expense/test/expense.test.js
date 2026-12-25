@@ -88,11 +88,11 @@ test('redirects may be relative and several, but not endless', async () => {
 })
 
 test('no expenses is fine', async () => {
-  for (const empty of [[], [[]], null, undefined]) assert.equal((await run(empty)).status, 'ok')
+  for (const empty of [[], [[]], null]) assert.equal((await run(empty)).status, 'ok')
 })
 
 test('errors stop the import, and tell nothing about the address or the answer', async () => {
-  for (const response of [{ status: 403, body: 'secret text' }, { body: 'secret text' }, { body: { secret: 'secret text' } }]) {
+  for (const response of [{ body: undefined }, { status: 403, body: 'secret text' }, { body: 'secret text' }, { body: { secret: 'secret text' } }]) {
     const { status, errors, log, world } = await run(undefined, { responses: [{ url: PAGE, ...response }] })
     assert.equal(status, 'failed')
     assert.equal(world.store.progress('expense', '').cursor.getTime(), Date.parse('2026-06-15T09:00:00+03:00'))

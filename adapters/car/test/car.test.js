@@ -68,10 +68,10 @@ test('a number that was typed as text keeps its decimals', async () => {
   assert.equal(docs['googlesheets-car-cost'][`${COST_ID}-fuel`].sheet.cost, 80.5)
 })
 
-test('an impossible date is skipped with a warning, and the table ends where there is none', async () => {
+test('an impossible date is skipped with a warning, and an empty row without one', async () => {
   const { status, docs, log } = await run([fuel('2026-02-31'), fuel('soon'), fuel('2026-06-15'), [], fuel('2026-06-16')])
   assert.equal(status, 'ok')
-  assert.deepEqual(Object.keys(docs['googlesheets-car']), [ROW_ID])
+  assert.deepEqual(Object.keys(docs['googlesheets-car']), [ROW_ID, '2026-06-15T21:00:00.000Z'])
   assert.deepEqual(log.filter((line) => line.startsWith('warn')), [
     'warn Row 2 has no valid date, skipped', 'warn Row 3 has no valid date, skipped',
   ])

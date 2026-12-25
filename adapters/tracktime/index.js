@@ -57,7 +57,10 @@ export default defineAdapter({
       endtime: Math.ceil(ctx.to / 1000),
     })}`) ?? []
     if (!Array.isArray(entries)) throw new Error('TrackTime: no list of entries in the answer')
-    // Backwards, because if entries overlap, the earlier one has always won.
-    await ctx.index('tracktime', entries.toReversed().flatMap((entry) => [...toEvents(entry)]))
+    // Backwards, because if entries overlap, the earlier one has always won. What an entry covered before it was
+    // corrected has to go. Not on the first day: it can belong to an entry that began before the period.
+    await ctx.replaceAll('tracktime', entries.toReversed().flatMap((entry) => [...toEvents(entry)]), {
+      gte: dayjs(ctx.from).add(1, 'day').toISOString(), lt: ctx.to.toISOString(),
+    })
   },
 })

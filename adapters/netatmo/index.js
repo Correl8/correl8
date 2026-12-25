@@ -32,8 +32,7 @@ const inMilliseconds = (object, names) => ({
   ...object, ...Object.fromEntries(names.filter((name) => object[name]).map((name) => [name, object[name] * 1000])),
 })
 
-function toEvent(start, netatmo, more) {
-  const id = `${start.format()}-${netatmo._id}`
+function toEvent(start, netatmo, { id = `${start.format()}-${netatmo._id}`, ...more }) {
   return {
     id,
     start,
@@ -60,10 +59,12 @@ export function sampleEvent(device, time, measured) {
   const values = Object.entries(measured).filter(([, value]) => value !== null && value !== undefined)
   if (!values.length) return undefined
   const start = dayjs(time * 1000)
+  // Not the id of a reading: one that is taken at this very second knows more, and must not be replaced
+  const id = `${start.format()}-${device._id}-${SCALE}`
   return toEvent(start, {
     ...Object.fromEntries(LASTING.filter((name) => name in device).map((name) => [name, device[name]])),
     dashboard_data: { time_utc: time * 1000, ...Object.fromEntries(values.map(([name, value]) => [NAMES[name], value])) },
-  }, { end: start.add(STEP, 'second'), original: { time, scale: SCALE, ...measured } })
+  }, { id, end: start.add(STEP, 'second'), original: { time, scale: SCALE, ...measured } })
 }
 
 /** Both forms of a getmeasure answer as [seconds, values]: {time: values} and [{beg_time, step_time, value: [values]}]. */

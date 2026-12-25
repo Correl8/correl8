@@ -93,6 +93,19 @@ test('two weeks are read again, and a later edit replaces what was stored', asyn
   assert.deepEqual(Object.values(second.docs.tracktime).map((doc) => doc.hetus.activity.main.name), ['Computing', 'Computing'])
 })
 
+test('an entry that was made shorter leaves nothing behind, and one from before the period stays', async () => {
+  const early = entry('2026-06-01T08:00:00+03:00', '2026-06-01T10:00:00+03:00') // begins before what is read again
+  const long = entry('2026-06-10T10:00:00+03:00', '2026-06-10T12:00:00+03:00')
+  const more = entry('2026-06-11T10:00:00+03:00', '2026-06-11T18:00:00+03:00')
+  const first = await run([early, long, more], { from: '2026-05-20' })
+  assert.equal(Object.keys(first.docs.tracktime).length, 24 + 24 + 96)
+  const second = await run([entry('2026-06-10T10:00:00+03:00', '2026-06-10T10:30:00+03:00'), more], { world: first.world })
+  assert.equal(second.status, 'ok')
+  assert.equal(Object.keys(second.docs.tracktime).length, 24 + 6 + 96)
+  const broken = await run([], { world: first.world })
+  assert.match(broken.errors[0].error.message, /too many to delete/)
+})
+
 test('periods without entries are passed', async () => {
   for (const empty of [[], null]) {
     const { status, caughtUp, requests, world } = await run(empty, { cursor: '2026-01-01' })
