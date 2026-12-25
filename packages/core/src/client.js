@@ -176,7 +176,10 @@ export class Correl8 {
 
 function reasonOf(error) {
   const cause = error.caused_by?.reason
-  return cause ? `${error.reason} (${cause})` : error.reason ?? error.type
+  // Elasticsearch quotes the value that it doesn't accept. That can be personal, and this text goes to logs and mails.
+  return (cause ? `${error.reason} (${cause})` : error.reason ?? error.type)
+    .replace(/Preview of field's value: '[^]*?'(?= \(|$)/, '').replace(/For input string: "[^"]*"/g, 'not a number')
+    .replace(/failed to parse date field \[[^\]]*\]/g, 'failed to parse a date').trim()
 }
 
 function* chunks(items) {

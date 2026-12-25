@@ -66,7 +66,11 @@ test('rejected documents are reported, the others stored', async () => {
   await assert.rejects(correl8.indexAll('mixed', [
     { id: 'good', source: doc('2026-12-25', { n: 1 }) },
     { id: 'bad', source: doc('2026-12-25', { n: 'not a number' }) },
-  ]), /1 of 2 documents were rejected: .*demo\.n/)
+  ]), (error) => {
+    assert.match(error.message, /1 of 2 documents were rejected: .*demo\.n/)
+    assert.doesNotMatch(error.message, /not a number'|Preview/) // the value itself isn't told
+    return true
+  })
   await refresh()
   assert.equal((await raw.count({ index: `${base}-mixed` })).count, 1)
 })
