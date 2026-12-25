@@ -33,7 +33,7 @@ description = {
   'help': ' Display this usage text and exit',
   'init': ' Create the index and exit',
   'clear': ' Clear all data in the index',
-  'delete': ' Delete data in the index (can be used with --from and --to)',
+  'delete': ' Delete data in the index (requires --from, --to or both)',
   'from': ' Start date as YYYY-MM-DD',
   'to': ' End date as YYYY-MM-DD'
 },
@@ -49,6 +49,7 @@ else if (!options['adapter']) {
   console.log(noptUsage(knownOpts, shortHands, description));
   process.exit()
 }
+const deleteRange = options['delete'] ? parseDeleteRange() : null;
 let firstDate = options['from'] || null;
 let lastDate = options['to'] || null;
 const adapter = require(options['adapter']);
@@ -97,23 +98,7 @@ lockFile.lock(lock, {}, async (er) => {
   }
   else if (options['delete']) {
     for (let i=0; i<types.length; i++) {
-      const q = {range: {}}
-      if (firstDate && lastDate) {
-        q.range['@timestamp'] = {
-          "gte": firstDate.toISOString(),
-          "lte": lastDate.toISOString()
-        }
-      }
-      else if (firstDate) {
-        q.range['@timestamp'] = {
-          "gte": firstDate.toISOString(),
-        }
-      }
-      else if (lastDate) {
-        q.range['@timestamp'] = {
-          "lte": lastDate.toISOString()
-        }
-      }
+      const q = {range: {'@timestamp': deleteRange}};
       try {
         const res = await c8array[i].type(types[i].name).deleteByQuery(q);
         console.log(`Deleted ${res.deleted} items from '${types[i].name}'.`);
@@ -140,8 +125,8 @@ lockFile.lock(lock, {}, async (er) => {
       console.log(msg);
       // console.log('Usage: ');
       // console.log(noptUsage(knownOpts, shortHands, description));
-      // c8.release();
-      // process.exit();
+      // importing now would make Elasticsearch create the index with guessed field types
+      process.exit(1);
     }
     const res = await c8.config();
     var conf = c8.trimResults(res);
@@ -172,3 +157,45 @@ lockFile.lock(lock, {}, async (er) => {
     }
   })
 });
+
+// Deleting can't be undone, so stop if any part of the command is unclear.
+// Returns the range to delete. Days are in UTC and the --to day is included.
+function parseDeleteRange() {
+  // nopt drops invalid dates and turns 2024-02-31 into March 2: read the dates as they were typed
+  const typed = nopt({...knownOpts, 'from': String, 'to': String}, shortHands, process.argv, 2);
+  const problems = [];
+  for (const name of Object.keys(typed)) {
+    if (name !== 'argv' && !(name in knownOpts)) {
+      problems.push('Unknown option: ' + name);
+    }
+  }
+  for (const value of typed.argv.remain) {
+    problems.push('Unexpected value: ' + value);
+  }
+  const day = {};
+  for (const name of ['from', 'to']) {
+    if (name in typed) {
+      day[name] = new Date(typed[name] + 'T00:00:00.000Z');
+      // an impossible date is either invalid or comes back as another day
+      if (isNaN(day[name]) || day[name].toISOString().slice(0, 10) !== typed[name]) {
+        problems.push(`Not a date (YYYY-MM-DD): --${name} ${typed[name]}`);
+      }
+    }
+  }
+  if (!('from' in typed) && !('to' in typed)) {
+    problems.push('--delete requires --from, --to or both. Use --clear to delete everything.');
+  }
+  if (problems.length) {
+    console.error(problems.join('\n') + '\nNothing was deleted.');
+    process.exit(1);
+  }
+  const range = {};
+  if (day.from) {
+    range.gte = day.from.toISOString();
+  }
+  if (day.to) {
+    day.to.setUTCDate(day.to.getUTCDate() + 1);
+    range.lt = day.to.toISOString();
+  }
+  return range;
+}
