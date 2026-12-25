@@ -1,0 +1,16 @@
+{
+  "name": "correl8-adapter-thingsee",
+  "version": "1.0.0",
+  "description": "Import data from Thingsee Cloud API into Correl8.me",
+  "main": "index.js",
+  "dependencies": {
+    "correl8-cli": "^0.1.0",
+    "request": "^2.81.0",
+    "request-promise": "^4.2.1"
+  },
+  "scripts": {
+    "start": "node node_modules/correl8-cli/app.js -a ../../index.js"
+  },
+  "author": "Samuel Rinnetmäki <samuel@iki.fi>",
+  "license": "ISC"
+}
