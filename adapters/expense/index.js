@@ -30,7 +30,8 @@ adapter.types = [
           "id": 'float',
           "name": 'keyword'
         },
-        "cost": 'float'
+        "cost": 'float',
+        "desc": 'keyword'
       }
     }
   }
@@ -90,7 +91,8 @@ adapter.importData = async (c8, conf, opts) => {
                 "id": dd.t,
                 "name": dd.type,
               },
-              "cost": dd.cost
+              "cost": dd.cost,
+              "desc": dd.desc
             }
           }
           bulk.push({index: {_index: c8._index, _id: id}})
