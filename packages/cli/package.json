@@ -1,0 +1,36 @@
+{
+  "name": "correl8-cli",
+  "version": "0.1.6",
+  "description": "Correl8.me CLI interface for storing and retrieving time based data",
+  "main": "app.js",
+  "dependencies": {
+    "@elastic/elasticsearch": "latest",
+    "correl8": "latest",
+    "lockfile": "latest",
+    "nopt": "latest",
+    "nopt-usage": "latest",
+    "path": "latest",
+    "prompt": "latest"
+  },
+  "devDependencies": {},
+  "scripts": {
+    "start": "node --harmony app.js"
+  },
+  "author": "Samuel Rinnetmäki",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git@github.com:correl8/cli.git"
+  },
+  "keywords": [
+    "lifelogging",
+    "life",
+    "management",
+    "platform",
+    "dashboard"
+  ],
+  "bugs": {
+    "url": "https://github.com/correl8/cli/issues"
+  },
+  "homepage": "https://correl8.me/"
+}
