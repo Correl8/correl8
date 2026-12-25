@@ -64,9 +64,13 @@ export class MemoryElastic {
     return { aggregations: { newest: { value: values.length ? Math.max(...values) : null } } }
   }
 
+  async count({ index, query }) {
+    return { count: [...this.get(index).docs].filter(([id, doc]) => !query || matches(doc, query, id)).length }
+  }
+
   async deleteByQuery({ index, query }) {
     const { docs } = this.get(index)
-    const gone = [...docs].filter(([, doc]) => matches(doc, query)).map(([id]) => id)
+    const gone = [...docs].filter(([id, doc]) => matches(doc, query, id)).map(([id]) => id)
     gone.forEach((id) => docs.delete(id))
     return { deleted: gone.length }
   }
@@ -76,8 +80,12 @@ export class MemoryElastic {
 
 const at = (doc, field) => field.split('.').reduce((value, key) => value?.[key], doc)
 
-function matches(doc, clause) {
-  if (clause.bool) return clause.bool.filter.every((inner) => matches(doc, inner))
+function matches(doc, clause, id) {
+  if (clause.bool) {
+    const { filter = [], must_not: not = [] } = clause.bool
+    return filter.every((inner) => matches(doc, inner, id)) && !not.some((inner) => matches(doc, inner, id))
+  }
+  if (clause.ids) return clause.ids.values.includes(id)
   if (clause.terms) return Object.entries(clause.terms).every(([field, values]) => values.includes(at(doc, field)))
   if (clause.term) return Object.entries(clause.term).every(([field, value]) => at(doc, field) === value)
   return Object.entries(clause.range).every(([field, { gte, lt, lte }]) => {
@@ -163,7 +171,7 @@ export function fakeConnections({ connected = true, refuses } = {}) {
  * @param {object} [options]
  * @param {object} [options.settings]
  * @param {Array} [options.responses] see fakeFetch
- * @param {string|Date} [options.now] the time of the run
+ * @param {string|Date|(() => number)} [options.now] the time of the run, or a clock
  * @param {string|Date} [options.cursor] pretend that everything before this has been imported
  * @param {string|Date} [options.from]
  * @param {string|Date} [options.to]
@@ -177,8 +185,9 @@ export async function testRun(adapter, {
   settings = {}, responses = [], now = '2026-06-15T12:00:00+03:00', cursor, from, to, connected = true, world, ...options
 } = {}) {
   const time = new Date(now).getTime()
-  world ??= { elastic: new MemoryElastic(), store: new Store({ file: ':memory:', secretKey: TEST_SECRET, now: () => world.time }) }
-  world.time = time
+  const clock = typeof now === 'function' ? now : () => time
+  world ??= { elastic: new MemoryElastic(), store: new Store({ file: ':memory:', secretKey: TEST_SECRET, now: () => world.clock() }) }
+  world.clock = clock
   const { elastic, store } = world
   store.saveSettings(adapter.id, settings, adapter.settings)
   if (cursor) store.saveProgress(adapter.id, '', { cursor: new Date(cursor) })
@@ -192,7 +201,7 @@ export async function testRun(adapter, {
     connections: fakeConnections({ connected, refuses: PROVIDERS[adapter.connection?.provider]?.refuses }),
     fetch: source.fetch,
     log: new Logger({ level: 'debug', write: (level, line) => lines.push(`${level} ${line}`) }),
-    now: () => time,
+    now: clock,
     from: from && new Date(from),
     to: to && new Date(to),
     retryDelay: 1,

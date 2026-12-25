@@ -79,8 +79,9 @@ async function readOld(correl8) {
 
 async function main() {
   const { values: { write, overwrite } } = parseArgs({ options: { write: { type: 'boolean' }, overwrite: { type: 'boolean' } } })
-  const adapters = await loadAdapters(fileURLToPath(new URL('../adapters', import.meta.url)))
-  const { store, correl8 } = setup()
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const adapters = await loadAdapters(path.join(root, 'adapters'))
+  const { store, correl8 } = setup(process.env, { root })
   try {
     const report = applyMigration(planMigration(await readOld(correl8), adapters), { store, adapters, write, overwrite })
     for (const { from, to, copied, kept, problems } of report) {

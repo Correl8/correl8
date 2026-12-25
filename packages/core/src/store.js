@@ -38,6 +38,7 @@ const MIGRATIONS = [`
     created INTEGER NOT NULL, seen INTEGER NOT NULL
   ) STRICT;
 `]
+const SESSIONS_KEPT = 90 * 86400e3 // after the last use; how long they are valid is for the server to say
 const RUNS_KEPT = 1000 // per adapter
 
 export class Store {
@@ -280,6 +281,7 @@ export class Store {
   }
 
   saveSession(key, user) {
+    this.#sql('DELETE FROM sessions WHERE seen < ?').run(this.now() - SESSIONS_KEPT)
     this.#sql('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(key, user, this.now(), this.now())
   }
 

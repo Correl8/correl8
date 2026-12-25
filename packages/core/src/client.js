@@ -6,6 +6,8 @@ import { createMapping, missingFields } from './mapping.js'
 
 const MAX_DOCS = 500
 const MAX_BYTES = 5e6
+const FEW = 10 // documents that deleteOthers() may always delete
+const MOST_DELETED = 1 / 3 // of the index, if there are more
 const ATTEMPTS = 5
 const BUSY = new Set([429, 503])
 
@@ -132,7 +134,6 @@ export class Correl8 {
     const response = await this.client.deleteByQuery({
       index: this.indexName(name),
       query: { range: { '@timestamp': range } },
-      refresh: true,
     }, { requestTimeout: 600_000 })
     return response.deleted
   }
@@ -142,9 +143,26 @@ export class Correl8 {
     const filter = Object.entries(fields).map(([field, values]) => ({ terms: { [field]: [values].flat() } }))
     if (!filter.length) throw new TypeError('deleteWhere needs a field')
     const response = await this.client.deleteByQuery({
-      index: this.indexName(name), query: { bool: { filter } }, refresh: true, conflicts: 'proceed',
+      index: this.indexName(name), query: { bool: { filter } }, conflicts: 'proceed',
     })
     return response.deleted
+  }
+
+  /**
+   * Deletes all documents but these. Refuses if that would be many: then it is likelier that the source
+   * gave only a part of what it has.
+   */
+  async deleteOthers(name, ids) {
+    const index = this.indexName(name)
+    const query = { bool: { must_not: [{ ids: { values: ids.map(String) } }] } }
+    const { count: others } = await this.client.count({ index, query })
+    if (!others) return 0
+    const { count: total } = await this.client.count({ index })
+    if (!ids.length || (others > FEW && others > total * MOST_DELETED)) {
+      throw new Error(`${others} of ${total} documents in ${index} are not in the source any more. That is too many to delete without asking.`)
+    }
+    const { deleted } = await this.client.deleteByQuery({ index, query, conflicts: 'proceed' })
+    return deleted
   }
 
   async exists(name) {

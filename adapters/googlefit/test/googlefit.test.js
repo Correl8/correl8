@@ -90,18 +90,21 @@ test('all pages are read', async () => {
   assert.deepEqual(asked(result, heart).map(({ query }) => query.pageToken), [undefined, 'p2'])
 })
 
-test('3.5 years without a gap fit in one run, each source from its own newest document', async () => {
+test('years without a gap fit in one run, each source from its own newest document', async () => {
   const world = await storedBefore('2023-07-02T12:00:00+03:00', heart)
   world.store.saveProgress('googlefit', 'sessions', { cursor: new Date(NOW) })
   const result = await run([list(heart, places), { url: `${API}/dataSources/`, body: {} }], { world, now: '2026-12-31T12:00:00+02:00' })
   assert.equal(result.caughtUp, true)
   const hearts = periods(asked(result, heart))
-  assert.equal(hearts.length, 15)
+  assert.equal(hearts.length, 1)
   assert.equal(hearts[0][0], Date.parse('2023-07-02T12:00:00+03:00') - 3 * DAY)
-  hearts.slice(1).forEach(([from], i) => assert.equal(from, hearts[i][1] - 3 * DAY))
-  assert.equal(hearts.at(-1)[1], Date.parse('2026-12-31T12:00:00+02:00'))
+  assert.equal(hearts[0][1], Date.parse('2026-12-31T12:00:00+02:00'))
   // nothing is stored from this one, because places were always rejected
-  assert.equal(periods(asked(result, places))[0][0], Date.parse('2014-10-01') - 3 * DAY)
+  const all = periods(asked(result, places))
+  assert.equal(all.length, 3)
+  assert.equal(all[0][0], Date.parse('2014-10-01') - 3 * DAY)
+  all.slice(1).forEach(([from], i) => assert.equal(from, all[i][1] - 3 * DAY))
+  assert.equal(all.at(-1)[1], Date.parse('2026-12-31T12:00:00+02:00'))
 })
 
 test('a year without data is passed, and what comes after it is found', async () => {
@@ -140,7 +143,7 @@ test('too many requests is an error, not a source to skip: the period is asked f
   assert.equal(result.status, 'partial')
   assert.deepEqual(result.errors.map(({ stream }) => stream), [heart.dataStreamId])
   assert.deepEqual(world.store.progress('googlefit', heart.dataStreamId).cursor, new Date('2026-06-01T12:00:00+03:00')) // where it began
-  assert.equal(asked(result, places).length, 48)
+  assert.equal(asked(result, places).length, 3)
 })
 
 test('sessions are stored with their activity and application', async () => {

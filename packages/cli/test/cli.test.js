@@ -44,6 +44,17 @@ test('a good import prints nothing, and -v says what happened', async () => {
   assert.match(lines.out[0], /Demo: ok, 0 documents|Demo: ok, 1 documents/)
 })
 
+test('--all goes on until there is no more', async () => {
+  const world = setup({ settings: {}, window: { size: '1d', start: '50d' } })
+  assert.equal(await world.run('run', 'demo'), EXIT.ok)
+  assert.equal(world.seen.length, 20) // as much as one run does
+  assert.equal(await world.run('run', 'demo', '--all'), EXIT.ok)
+  assert.equal(world.seen.length, 50)
+  assert.equal(await world.run('run', 'demo', '--all', '--from', '2026-01-01'), EXIT.usage)
+  const broken = setup({ settings: {}, import() { throw new Error('no luck') } })
+  assert.equal(await broken.run('run', 'demo', '--all'), EXIT.failed) // and doesn't try for ever
+})
+
 test('exit codes: failed, settings missing, already running', async () => {
   const broken = setup({ settings: {}, import() { throw new Error('no luck') } })
   assert.equal(await broken.run('run', 'demo'), EXIT.failed)

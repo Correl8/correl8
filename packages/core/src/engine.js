@@ -28,7 +28,7 @@ const FUTURE_TOLERANCE = 60e3
  * @param {typeof fetch} [options.fetch]
  * @param {() => number} [options.now]
  * @returns {Promise<{runId: number, status: 'ok'|'partial'|'failed', indexed: number, windows: number,
- *   caughtUp: boolean, errors: {stream: string, error: Error}[]}>}
+ *   caughtUp: boolean, more: boolean, errors: {stream: string, error: Error}[]}>}
  * @throws {LockedError} if the adapter is already running
  */
 export async function runAdapter({
@@ -58,6 +58,10 @@ export async function runAdapter({
     const streams = adapter.streams
       ? (await adapter.streams(createContext({ ...base, signal: withTimeout(stop, adapter) }))).map(toStream)
       : [{ key: '' }]
+    // The one that is furthest behind goes first. With hundreds of streams a run may end before the last
+    // ones, and in a fixed order their turn would never come.
+    const position = (stream) => store.progress(adapter.id, stream.key).cursor?.getTime() ?? 0
+    streams.sort((a, b) => position(a) - position(b))
     const deadline = now() + runTime
 
     for (const stream of streams) {
@@ -87,7 +91,7 @@ export async function runAdapter({
   }
 
   const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
-  return { runId, status, ...totals, caughtUp: caughtUp && !errors.length, errors }
+  return { runId, status, ...totals, caughtUp: caughtUp && !errors.length, more: !caughtUp, errors }
 }
 
 /** Imports one stream. Returns false if there is more to do on the next run. */
@@ -148,6 +152,12 @@ async function firstCursor({ adapter, correl8, stream, now }) {
   return start.date ?? new Date(now() - start.ago)
 }
 
+/** Does a request to a receiver have its token, in the Authorization header or in the address? */
+export function hasToken({ headers, query }, token) {
+  const given = /^Bearer (.+)$/i.exec(headers?.authorization ?? '')?.[1] ?? query?.token
+  return sameText(given, token)
+}
+
 // Takes the same time wherever the texts differ, so a token can't be guessed letter by letter.
 function sameText(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false
@@ -197,6 +207,25 @@ export function createContext({
     return connections.accessToken(adapter.connection.provider, adapter.connection.scopes, { signal, ...options })
   }
 
+  const index = async (name, events) => {
+    checkIndex(name)
+    const time = now()
+    let newest = 0
+    const docs = events.map((event) => {
+      if (event.id === undefined || event.id === null || event.id === '') {
+        throw new TypeError(`${adapter.id}: an event in "${name}" has no id, so importing it twice would duplicate it`)
+      }
+      const source = buildDocument({ module: adapter.id, dataset: `${adapter.id}.${name}`, ...event }, new Date(time))
+      const start = Date.parse(source['@timestamp'])
+      if (start <= time && start > newest) newest = start
+      return { id: event.id, source }
+    })
+    const count = await correl8.indexAll(name, docs, { signal })
+    totals.indexed += count
+    if (newest) store.noteEvent(adapter.id, new Date(newest))
+    return count
+  }
+
   return {
     settings: Object.freeze({ ...settings }),
     from,
@@ -237,22 +266,13 @@ export function createContext({
     },
 
     /** Stores events in a declared index. An event with an id that exists replaces it. */
-    async index(name, events) {
-      checkIndex(name)
-      const time = now()
-      let newest = 0
-      const docs = events.map((event) => {
-        if (event.id === undefined || event.id === null || event.id === '') {
-          throw new TypeError(`${adapter.id}: an event in "${name}" has no id, so importing it twice would duplicate it`)
-        }
-        const source = buildDocument({ module: adapter.id, dataset: `${adapter.id}.${name}`, ...event }, new Date(time))
-        const start = Date.parse(source['@timestamp'])
-        if (start <= time && start > newest) newest = start
-        return { id: event.id, source }
-      })
-      const count = await correl8.indexAll(name, docs, { signal })
-      totals.indexed += count
-      if (newest) store.noteEvent(adapter.id, new Date(newest))
+    index,
+
+    /** For a source that is read as a whole: stores its events, and deletes documents that it no longer has. */
+    async replaceAll(name, events) {
+      const count = await index(name, events)
+      const deleted = await correl8.deleteOthers(name, events.map(({ id }) => id))
+      if (deleted) log.info(`${name}: deleted ${deleted} documents that the source no longer has`)
       return count
     },
 
@@ -292,8 +312,7 @@ export function createReceiver({ adapter, store, correl8, connections, log = new
     }
     const settings = resolveSettings(adapter.settings, store.settings(adapter.id))
     log.hide(Object.keys(adapter.settings).filter((k) => adapter.settings[k].secret).map((k) => settings[k]))
-    const given = /^Bearer (.+)$/i.exec(request.headers?.authorization ?? '')?.[1] ?? request.query?.token
-    if (!sameText(given, settings.token)) return { status: 401, body: { error: 'Wrong or missing token' } }
+    if (!hasToken(request, settings.token)) return { status: 401, body: { error: 'Wrong or missing token' } }
     const signal = AbortSignal.timeout(adapter.limits.timeout)
     const ctx = createContext({ adapter, settings, store, correl8, connections, log, fetch, now, totals: { indexed: 0 }, signal })
     return untilAborted(adapter.receive(ctx, request), signal)

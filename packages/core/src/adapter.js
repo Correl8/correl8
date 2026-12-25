@@ -122,7 +122,7 @@ export function parseSettings(schema, input) {
   const values = {}
   const errors = {}
   for (const [name, raw] of Object.entries(input)) {
-    const setting = schema[name]
+    const setting = Object.hasOwn(schema, name) ? schema[name] : undefined
     if (!setting) {
       errors[name] = 'Unknown setting'
       continue

@@ -222,3 +222,39 @@ test('api() gets a new token once when the source refuses the old one', async ()
   assert.equal(run.status, 'ok')
   assert.deepEqual(run.requests.map((r) => r.headers.get('authorization')), ['Bearer test-token-1', 'Bearer test-token-2'])
 })
+
+test('replaceAll deletes what the source no longer has, but not nearly everything', async () => {
+  let ids = Array.from({ length: 100 }, (_, i) => i)
+  const { adapter } = demo({
+    window: undefined,
+    import: (ctx) => ctx.replaceAll('demo', ids.map((id) => ({ id, start: ago(id), data: { demo: { n: id } } }))),
+  })
+  const { world } = await testRun(adapter, { now: NOW })
+  const { docs } = world.elastic.stores.get('test-demo')
+  ids = ids.slice(15).concat(200)
+  const run = await testRun(adapter, { now: NOW, world })
+  assert.equal(run.status, 'ok')
+  assert.deepEqual([docs.size, docs.has('0'), docs.has('15'), docs.has('200')], [86, false, true, true])
+  for (const part of [ids.slice(40), []]) {
+    ids = part
+    const refused = await testRun(adapter, { now: NOW, world })
+    assert.equal(refused.status, 'failed')
+    assert.match(refused.errors[0].error.message, /not in the source any more/)
+    assert.equal(docs.size, 86)
+  }
+})
+
+test('streams that are furthest behind go first, so the time of a run is enough for all in turn', async () => {
+  let clock = Date.parse(NOW)
+  const order = []
+  const { adapter } = demo({
+    streams: () => ['a', 'b', 'c'], window: { size: '10d', start: '5d' },
+    async import(ctx) { order.push(ctx.stream.key); clock += 60_000 },
+  })
+  const options = { now: () => clock, runTime: 90_000 }
+  const first = await testRun(adapter, options)
+  assert.deepEqual([first.caughtUp, first.more], [false, true])
+  await testRun(adapter, { ...options, world: first.world })
+  await testRun(adapter, { ...options, world: first.world })
+  assert.deepEqual(order.slice(0, 3), ['a', 'b', 'c'])
+})

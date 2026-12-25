@@ -42,7 +42,7 @@ const STREAMS = ['samples/sensor-a', 'energy/sensor-a', 'appliances/home']
 /** Goes on from the cursor, without a state: like production, which has documents up to there. */
 const run = (responses, { cursor = '2024-07-03T00:00:00Z', now = '2024-07-05T12:00:00Z', world, ...options } = {}) => {
   if (!world) {
-    world = { elastic: new MemoryElastic(), store: new Store({ file: ':memory:', secretKey: TEST_SECRET, now: () => world.time }) }
+    world = { elastic: new MemoryElastic(), store: new Store({ file: ':memory:', secretKey: TEST_SECRET, now: () => world.clock() }) }
     for (const stream of STREAMS) world.store.saveProgress('neurio', stream, { cursor: new Date(cursor) })
   }
   return testRun(adapter, { settings, responses, now, world, ...options })

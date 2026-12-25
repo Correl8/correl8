@@ -50,6 +50,6 @@ export default defineAdapter({
 
   async import(ctx) {
     const table = await readTable(ctx, { headings: 2, needs: 1, dayOf })
-    await ctx.index('googlesheets-water', numberRepeated(table.map(({ row, day }) => toEvent(row, day))))
+    await ctx.replaceAll('googlesheets-water', numberRepeated(table.map(({ row, day }) => toEvent(row, day))))
   },
 })

@@ -69,7 +69,7 @@ export default defineAdapter({
 
   async import(ctx) {
     const table = await readTable(ctx, { headings: 1, needs: 1, dayOf })
-    await ctx.index('googlesheets-car', numberRepeated(table.map(({ row, day }) => toEvent(row, day))))
-    await ctx.index('googlesheets-car-cost', numberRepeated(table.flatMap(({ row, day }) => costEvents(row, day))))
+    await ctx.replaceAll('googlesheets-car', numberRepeated(table.map(({ row, day }) => toEvent(row, day))))
+    await ctx.replaceAll('googlesheets-car-cost', numberRepeated(table.flatMap(({ row, day }) => costEvents(row, day))))
   },
 })

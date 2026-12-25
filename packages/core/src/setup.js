@@ -26,19 +26,23 @@ export async function loadAdapters(directory) {
  * Environment:
  *   CORREL8_SECRET      key for the stored secrets, at least 32 characters
  *   CORREL8_BASE        prefix of the index names, such as correl8-samuel
- *   CORREL8_DB          the settings file; default data/correl8.db
+ *   CORREL8_DB          the settings file; default data/correl8.db. A relative path begins from `root`
  *   CORREL8_URL         public address of the web interface, for sign-ins
  *   CORREL8_REDIRECT    where providers send the user back; default CORREL8_URL/authcallback
  *   ELASTIC_NODE, ELASTIC_USERNAME, ELASTIC_PASSWORD or ELASTIC_API_KEY
  *   LOG_LEVEL           debug, info, warn or error
+ *
+ * @param {object} [env]
+ * @param {{log?: Logger, root?: string}} [options] root: the folder of the installation, so that all programs
+ *   use the same settings file wherever they are started
  */
-export function setup(env = process.env, { log = new Logger({ level: env.LOG_LEVEL }) } = {}) {
+export function setup(env = process.env, { log = new Logger({ level: env.LOG_LEVEL }), root = process.cwd() } = {}) {
   const missing = ['CORREL8_SECRET', 'CORREL8_BASE'].filter((name) => !env[name])
   if (missing.length) throw new SettingsError(`Set ${missing.join(' and ')} in the environment or in .env`)
   const url = env.CORREL8_URL ?? 'http://localhost:6838'
   log.hide(env.CORREL8_SECRET, env.ELASTIC_PASSWORD, env.ELASTIC_API_KEY)
 
-  const store = new Store({ file: path.resolve(env.CORREL8_DB ?? 'data/correl8.db'), secretKey: env.CORREL8_SECRET })
+  const store = new Store({ file: path.resolve(root, env.CORREL8_DB ?? 'data/correl8.db'), secretKey: env.CORREL8_SECRET })
   const correl8 = new Correl8({
     base: env.CORREL8_BASE,
     elastic: {

@@ -6,7 +6,7 @@ module.exports = {
     script: 'packages/server/server.js',
     cwd: __dirname,
     env: { NODE_ENV: 'production', TZ: 'Europe/Helsinki' },
-    kill_timeout: 30_000, // running imports get time to stop
+    kill_timeout: 40_000, // running imports get time to stop
     max_memory_restart: '500M',
   }],
 }

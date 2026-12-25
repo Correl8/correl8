@@ -154,9 +154,10 @@ export default defineAdapter({
   resume: ({ key }) => (key === SESSIONS
     ? { index: 'googlefit-session' }
     : { index: 'googlefit-dataset', filter: { 'fit.dataSource.dataStreamId': key } }),
-  // An empty window costs one request, so they are long. A point or session that is under way when a
-  // window ends is found with the overlap, and so is what a watch sends a day or two late.
-  window: { size: '90d', overlap: '3d', start: '2014-10-01', perRun: 60 },
+  // Years at a time: there can be over a thousand sources, most of them empty, and each window costs a
+  // request. The points come in pages anyway. The overlap finds what is under way when a window ends,
+  // and what a watch sends a day or two late.
+  window: { size: '1500d', overlap: '3d', start: '2014-10-01' },
   schedule: '20 */3 * * *',
   staleAfter: '14d',
   timeout: '30m',

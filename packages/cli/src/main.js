@@ -1,5 +1,6 @@
 // The commands. Returns the exit code, and prints nothing when an import goes well: cron and
 // systemd mail whatever is printed.
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
@@ -11,13 +12,14 @@ import { createPrompt } from './prompt.js'
 import { table } from './table.js'
 
 export const EXIT = Object.freeze({ ok: 0, failed: 1, usage: 2, locked: 75 })
-const ADAPTERS = fileURLToPath(new URL('../../../adapters', import.meta.url))
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url))
 
 const USAGE = `Usage: correl8 <command>
 
   list                       all adapters and how they are
   status                     only those that need attention; exit code 1 if there are any
   run <adapter>              import what is new
+      --all                  go on until everything is imported, however long it takes
       --from, --to           import this period instead (YYYY-MM-DD, both days included)
   settings <adapter>         ask for the settings, or set them with --set name=value
   connect <adapter>          sign in to the service the adapter reads
@@ -33,6 +35,7 @@ const USAGE = `Usage: correl8 <command>
 Exit codes: 0 done, 1 failed, 2 wrong usage or missing settings, 75 already running`
 
 const OPTIONS = {
+  all: { type: 'boolean' },
   from: { type: 'string' },
   to: { type: 'string' },
   set: { type: 'string', multiple: true },
@@ -46,7 +49,7 @@ const OPTIONS = {
 const COMMANDS = {
   list: { run: list, options: [] },
   status: { run: status, options: [] },
-  run: { run: runImport, adapter: true, options: ['from', 'to', 'trigger'] },
+  run: { run: runImport, adapter: true, options: ['all', 'from', 'to', 'trigger'] },
   settings: { run: editSettings, adapter: true, options: ['set'] },
   connect: { run: connect, adapter: true, options: [] },
   schedule: { run: schedule, adapter: true, options: ['cron'], values: 1 },
@@ -72,10 +75,10 @@ export async function main(argv, io = {}) {
       return values.help ? EXIT.ok : EXIT.usage
     }
     const log = io.log ?? new Logger({ level: values.verbose ? 'debug' : 'warn', write: (_, line) => err(line) })
-    const adapters = io.adapters ?? await loadAdapters(ADAPTERS)
+    const adapters = io.adapters ?? await loadAdapters(path.join(ROOT, 'adapters'))
     const adapter = command.adapter ? findAdapter(adapters, positionals.shift()) : undefined
     if (positionals.length > (command.values ?? 0)) throw new UsageError(`Unexpected: ${positionals.slice(command.values ?? 0).join(' ')}`)
-    parts = io.parts ?? setup(io.env ?? process.env, { log })
+    parts = io.parts ?? setup(io.env ?? process.env, { log, root: ROOT })
     const ask = io.ask ?? createPrompt()
     return await command.run({ ...parts, log, adapters, adapter, values, positionals, out, err, ask, signal: io.signal, io }) ?? EXIT.ok
   } catch (error) {
@@ -135,14 +138,18 @@ function status(context) {
 async function runImport({ adapter, store, correl8, connections, log, values, signal, io, out }) {
   if (adapter.kind === 'receiver') throw new UsageError(`${adapter.title} sends its data to the web server: there is nothing to run`)
   if (values.to && !values.from) throw new UsageError('--to needs --from')
+  if (values.all && values.from) throw new UsageError('Use either --all or --from')
   const { gte: from, lt: to } = parsePeriod(values, UsageError)
   if (values.trigger && !['manual', 'schedule', 'web'].includes(values.trigger)) throw new UsageError(`Unknown trigger: ${values.trigger}`)
-  const result = await runAdapter({
-    adapter, store, correl8, connections, log, signal, from, to, trigger: values.trigger ?? 'manual', ...io.run,
-  })
-  if (values.verbose) {
-    out(`${adapter.title}: ${result.status}, ${result.indexed} documents, ${result.windows} periods${result.caughtUp ? '' : ', more on the next run'}`)
-  }
+  let result
+  do {
+    result = await runAdapter({
+      adapter, store, correl8, connections, log, signal, from, to, trigger: values.trigger ?? 'manual', ...io.run,
+    })
+    if (values.verbose) {
+      out(`${adapter.title}: ${result.status}, ${result.indexed} documents, ${result.windows} periods${result.more ? ', more on the next run' : ''}`)
+    }
+  } while (values.all && result.more && result.windows && !signal?.aborted)
   if (result.status === 'ok') return EXIT.ok
   return result.errors.some(({ error }) => error instanceof SettingsError) ? EXIT.usage : EXIT.failed
 }
