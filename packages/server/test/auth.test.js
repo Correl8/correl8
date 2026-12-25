@@ -19,7 +19,7 @@ test('password hashes', async () => {
 
 test('login gives a session that ends with logout', async (t) => {
   const world = await createWorld(t)
-  assert.deepEqual((await world.request('GET', '/api/session')).body, { user: null, setupNeeded: false })
+  assert.deepEqual((await world.request('GET', '/api/session')).body, { user: null, setupNeeded: false, timeZone: 'Europe/Helsinki' })
   const answer = await world.login(' samuel ')
   assert.equal(answer.status, 200)
   assert.deepEqual(answer.body, { user: { name: 'Samuel' } })
@@ -27,7 +27,7 @@ test('login gives a session that ends with logout', async (t) => {
   assert.match(cookie, /^correl8=[\w-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/)
 
   const call = world.session(cookieOf(answer))
-  assert.deepEqual((await call('GET', '/api/session')).body, { user: { name: 'Samuel' }, setupNeeded: false })
+  assert.deepEqual((await call('GET', '/api/session')).body, { user: { name: 'Samuel' }, setupNeeded: false, timeZone: 'Europe/Helsinki' })
   assert.equal((await call('GET', '/api/adapters')).status, 200)
   const logout = await call('POST', '/api/logout')
   assert.deepEqual(logout.body, { ok: true })
@@ -45,7 +45,7 @@ test('with https the cookie is only for https and this host', async (t) => {
 test('without an account the interface is told so', async (t) => {
   const world = await createWorld(t)
   world.store.users = () => []
-  assert.deepEqual((await world.request('GET', '/api/session')).body, { user: null, setupNeeded: true })
+  assert.deepEqual((await world.request('GET', '/api/session')).body, { user: null, setupNeeded: true, timeZone: 'Europe/Helsinki' })
 })
 
 test('a session ends after 90 days without use, and not before', async (t) => {
@@ -131,6 +131,35 @@ test('guesses at the same moment are counted too', async (t) => {
   const answers = await Promise.all(Array.from({ length: 14 }, (_, i) => world.login('Samuel', `guess ${i}`)))
   assert.equal(answers.filter(({ status }) => status === 401).length, 10)
   assert.equal(answers.filter(({ status }) => status === 429).length, 4)
+})
+
+test('a password that is made to be slow is refused at once', async (t) => {
+  const world = await createWorld(t)
+  const slow = '\u0301'.repeat(20_000) + '\u0323'.repeat(20_000)
+  const start = performance.now()
+  assert.equal((await world.login('Samuel', slow)).status, 400)
+  assert.equal((await world.login('x'.repeat(201), PASSWORD)).status, 400)
+  const call = world.signIn()
+  assert.ok((await call('POST', '/api/password', { current: slow, password: 'a new good password' })).body.fields.current)
+  assert.ok((await call('POST', '/api/password', { current: PASSWORD, password: slow })).body.fields.password)
+  assert.ok(performance.now() - start < 1000)
+  await assert.rejects(async () => hashPassword(slow), RangeError)
+  assert.equal((await world.login('Samuel', 'x'.repeat(200_000))).status, 413)
+})
+
+test('logins from everywhere at once don\'t block the others', async (t) => {
+  const world = await createWorld(t)
+  let waiting = 0
+  const logins = Array.from({ length: 60 }, (_, i) => {
+    waiting += 1
+    return world.login('Samuel', 'wrong', { 'x-forwarded-for': `192.0.2.${i}` }).finally(() => { waiting -= 1 })
+  })
+  await Promise.any(logins)
+  assert.equal((await world.request('GET', '/api/session')).status, 200)
+  assert.ok(waiting > 0, 'the page came while there were still logins waiting')
+  const states = (await Promise.all(logins)).map(({ status }) => status)
+  assert.deepEqual([...new Set(states)].sort(), [401, 503])
+  assert.equal((await world.login()).status, 200)
 })
 
 test('all addresses of an IPv6 network count as one', async (t) => {

@@ -72,6 +72,27 @@ test('--from and --to are local days, both included', async () => {
   assert.deepEqual(seen, [['2026-03-27T22:00:00.000Z', '2026-03-29T21:00:00.000Z']]) // the clocks change on the 29th
 })
 
+test('an adapter without periods is told to read everything again', async () => {
+  const seen = []
+  const world = setup({
+    settings: {}, window: undefined,
+    async import(ctx) { seen.push(ctx.state.get()); ctx.state.set((ctx.state.get() ?? 0) + 1); return seen.length > 3 },
+  }, { answers: ['delete'] })
+  assert.equal(await world.run('run', 'demo'), EXIT.ok)
+  assert.equal(await world.run('run', 'demo', '--from', '2026-01-01'), EXIT.usage)
+  assert.match(world.lines.err.at(-1), /correl8 run demo --again/)
+  assert.deepEqual(seen, [undefined])
+  assert.equal(await world.run('run', 'demo', '--all', '--again'), EXIT.ok)
+  assert.deepEqual(seen, [undefined, undefined, 1, 2], 'it begins again once, and goes on')
+  await world.run('delete', 'demo', '--from', '2026-05-02')
+  assert.match(world.lines.out.at(-1), /correl8 run demo --again/)
+  const windowed = setup({ settings: {} }, { answers: ['delete'] })
+  assert.equal(await windowed.run('run', 'demo', '--again'), EXIT.usage)
+  await windowed.run('init', 'demo')
+  await windowed.run('delete', 'demo', '--from', '2026-05-02', '--to', '2026-05-03')
+  assert.match(windowed.lines.out.at(-1), /--from 2026-05-02 --to 2026-05-03/)
+})
+
 test('unclear commands do nothing', async () => {
   const { run, lines, seen, elastic } = setup()
   for (const argv of [
@@ -137,6 +158,8 @@ test('schedule on needs settings; list and status tell how things are', async ()
   const { run, store, lines } = setup()
   assert.equal(await run('schedule', 'demo', 'on'), EXIT.usage)
   store.saveSettings('demo', { user: 'me' }, { user: {} })
+  for (const cron of ['61 * * * *', '* * *', '0 0 31 4 *']) assert.equal(await run('schedule', 'demo', 'on', '--cron', cron), EXIT.usage)
+  assert.equal(store.schedule('demo').enabled, false)
   assert.equal(await run('schedule', 'demo', 'on'), EXIT.ok)
   assert.deepEqual([store.schedule('demo').cron, store.schedule('demo').enabled], ['5 * * * *', true])
   assert.equal(await run('status'), EXIT.ok)

@@ -13,7 +13,7 @@
     "correl8": "^1.0.0-alpha.0"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.16"
   },
   "license": "ISC"
 }

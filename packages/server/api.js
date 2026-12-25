@@ -49,7 +49,7 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
   }
 
   function statusOf(provider, scopes) {
-    return readable(() => connections.status(provider, scopes), { title: provider, configured: false, connected: false, scopes: [] })
+    return readable(() => connections.status(provider, scopes), { title: provider, configured: false, connected: false, refused: false, scopes: [] })
   }
 
   // A run whose process died stays "running" in the store until the next one
@@ -74,20 +74,21 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
 
   function details(adapter) {
     const { provider, scopes } = adapter.connection ?? {}
-    const { title, configured, connected } = provider ? statusOf(provider, scopes) : {}
+    const { title, configured, connected, refused } = provider ? statusOf(provider, scopes) : {}
     return {
       ...summary(adapter),
       settings: describeSettings(adapter.id, adapter.settings),
-      connection: provider ? { provider, title, configured, connected } : null,
+      connection: provider ? { provider, title, configured, connected, refused } : null,
+      periods: Boolean(adapter.window),
       suggestedCron: adapter.schedule,
       ...(adapter.kind === 'receiver' && { receiveUrl: new URL(`/receive/${adapter.id}`, url).href }),
     }
   }
 
   function connection(provider) {
-    const { title, configured, connected, scopes } = statusOf(provider)
+    const { title, configured, connected, refused, scopes } = statusOf(provider)
     return {
-      provider, title, configured, connected, scopes,
+      provider, title, configured, connected, refused, scopes,
       settings: describeSettings(ownerOf(provider), CLIENT_SETTINGS),
       adapters: providers.get(provider).map((adapter) => adapter.id),
       redirectUri: connections.redirectUri,
@@ -138,7 +139,7 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
   }
 
   const router = express.Router()
-  const json = express.json({ limit: '1mb' })
+  const json = express.json({ limit: '100kb' })
 
   router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -205,10 +206,14 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
 
   router.post('/adapters/:id/runs', (req, res) => {
     const adapter = importOf(req)
-    const period = parsePeriod(bodyOf(req))
+    const { again = false, ...days } = bodyOf(req)
+    if (typeof again !== 'boolean') throw new Refusal(400, 'again must be true or false')
+    const period = parsePeriod(days)
+    if (period.from && !adapter.window) throw new Refusal(400, `${adapter.title} has no periods: it reads everything, or what has changed`)
+    if (again && adapter.window) throw new Refusal(400, 'Choose the days to read again')
     refuseUnlessReady(adapter)
     try {
-      scheduler.runNow(adapter.id, period)
+      scheduler.runNow(adapter.id, { ...period, ...(again && { again }) })
     } catch (error) {
       if (error instanceof LockedError) throw new Refusal(409, `${adapter.title} is already running`)
       throw error
@@ -237,9 +242,9 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
     res.json({ url: connections.authorizeUrl(provider, [...new Set(users.flatMap((adapter) => adapter.connection.scopes))]) })
   })
 
-  router.delete('/connections/:provider', (req, res) => {
+  router.delete('/connections/:provider', async (req, res) => {
     const provider = providerOf(req)
-    connections.disconnect(provider)
+    await connections.disconnect(provider)
     refresh(provider)
     res.json(connection(provider))
   })

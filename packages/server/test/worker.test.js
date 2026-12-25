@@ -9,7 +9,7 @@ function createWorld(options) {
   const lines = []
   const log = new Logger({ write: (level, line) => lines.push(`${level} ${line}`) })
   const command = [process.execPath, fileURLToPath(new URL('fake-cli.js', import.meta.url))]
-  return { lines, worker: createWorker({ log, command, ...options }) }
+  return { lines, worker: createWorker({ log, command, timeLimit: () => 60e3, ...options }) }
 }
 
 test('an import in a process of its own', async () => {
@@ -36,12 +36,16 @@ test('a program that is missing', async () => {
 })
 
 test('an import that takes too long is stopped, by force if needed', async () => {
-  const { worker, lines } = createWorld({ timeLimit: 1500, grace: 200 })
+  const { worker, lines } = createWorld({ timeLimit: (id) => (id === 'patient' ? 60e3 : 1500), grace: 200 })
+  const patient = worker.start('patient', { trigger: 'web', again: true })
   const [slow, stubborn] = await Promise.all([worker.start('slow'), worker.start('stubborn')])
   assert.equal(slow.code, null)
   assert.match(slow.reason, /took more than/)
   assert.match(stubborn.reason, /took more than/)
   assert.ok(lines.includes('info stubborn: No'), 'it was asked first')
+  assert.ok(lines.includes('info patient: run patient --trigger web --again'))
+  await worker.stop()
+  assert.match((await patient).reason, /SIGTERM/, 'its own limit is longer')
 })
 
 test('stop ends what is running', async () => {

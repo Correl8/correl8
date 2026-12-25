@@ -7,7 +7,10 @@ const IDLE_LIMIT = 90 * DAY
 const COOKIE_DAYS = 400 // the longest a browser keeps one; the idle limit is watched here
 const FAILURES = 10
 const FAILURE_PERIOD = 15 * 60e3
-const SHORTEST_PASSWORD = 12 // the same on the command line
+export const SHORTEST_PASSWORD = 12
+export const LONGEST_PASSWORD = 200 // normalizing a very long one could keep everybody else waiting for minutes
+const CHECKS_AT_ONCE = 2 // of the four threads that also read files
+const CHECKS_WAITING = 20
 const SCRYPT = { N: 16384, r: 8, p: 5 } // OWASP's choice for 16 MB of memory
 
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex')
@@ -18,7 +21,10 @@ const NOBODY = formatHash(SCRYPT, crypto.randomBytes(16), crypto.randomBytes(64)
 // Takes a good part of a second, in another thread.
 // The same letter can be typed as one character or two (ä, or a and dots), depending on the keyboard.
 const scryptAsync = promisify(crypto.scrypt)
-const scrypt = (password, salt, length, options) => scryptAsync(password.normalize('NFC'), salt, length, options)
+function scrypt(password, salt, length, options) {
+  if (password.length > LONGEST_PASSWORD) throw new RangeError('The password is too long')
+  return scryptAsync(password.normalize('NFC'), salt, length, options)
+}
 
 /** @returns {Promise<string>} */
 export async function hashPassword(password) {
@@ -46,6 +52,7 @@ export function createAuth({ store, url, now = Date.now }) {
   // A cookie with this prefix can't be set by another site of the same domain
   const cookie = secure ? '__Host-correl8' : 'correl8'
   const failures = createLimiter({ limit: FAILURES, period: FAILURE_PERIOD, now })
+  const queue = createQueue({ atOnce: CHECKS_AT_ONCE, waiting: CHECKS_WAITING })
 
   const setCookie = (res, value, days) => res.append('Set-Cookie', [
     `${cookie}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${days * 86400}`, ...(secure ? ['Secure'] : []),
@@ -60,9 +67,13 @@ export function createAuth({ store, url, now = Date.now }) {
       res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' })
       return false
     }
+    if (queue.isFull()) {
+      res.status(503).json({ error: 'Too many people are signing in. Try again in a moment.' })
+      return false
+    }
     // Counted before the check: a hundred guesses at the same moment are still a hundred
     const [forgive] = keys.map(failures.add)
-    if (!await verifyPassword(password, stored)) {
+    if (!await queue.add(() => verifyPassword(password, stored))) {
       refuse()
       return false
     }
@@ -98,7 +109,11 @@ export function createAuth({ store, url, now = Date.now }) {
     },
 
     session(req, res) {
-      res.json({ user: req.user ? { name: req.user.name } : null, setupNeeded: !store.users().length })
+      res.json({
+        user: req.user ? { name: req.user.name } : null,
+        setupNeeded: !store.users().length,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
     },
 
     async login(req, res) {
@@ -106,6 +121,7 @@ export function createAuth({ store, url, now = Date.now }) {
       if (typeof name !== 'string' || typeof password !== 'string') {
         return res.status(400).json({ error: 'Give a name and a password' })
       }
+      if (Math.max(name.length, password.length) > LONGEST_PASSWORD) return res.status(400).json({ error: 'That is too long' })
       const user = store.userByName(name.trim())
       const passed = await checkPassword(req, res, {
         name: name.trim(), password, stored: user?.password ?? NOBODY,
@@ -129,9 +145,11 @@ export function createAuth({ store, url, now = Date.now }) {
       const { current, password } = req.body ?? {}
       const refuse = (field, message) => res.status(400).json({ error: message, fields: { [field]: message } })
       if (typeof current !== 'string') return refuse('current', 'Give your current password')
+      if (current.length > LONGEST_PASSWORD) return refuse('current', 'This is not your current password')
       if (typeof password !== 'string' || password.length < SHORTEST_PASSWORD) {
         return refuse('password', `Use at least ${SHORTEST_PASSWORD} characters`)
       }
+      if (password.length > LONGEST_PASSWORD) return refuse('password', `Use at most ${LONGEST_PASSWORD} characters`)
       const { name } = req.user
       const passed = await checkPassword(req, res, {
         name, password: current, stored: store.userByName(name).password,
@@ -174,6 +192,26 @@ function createLimiter({ limit, period, now }) {
       }
     },
     clear: (key) => times.delete(key),
+  }
+}
+
+/** Lets only a few jobs run at once. The others wait in order. */
+function createQueue({ atOnce, waiting }) {
+  const queue = []
+  let running = 0
+  return {
+    isFull: () => queue.length >= waiting,
+    async add(job) {
+      if (running >= atOnce) await new Promise((resolve) => { queue.push(resolve) })
+      else running += 1
+      try {
+        return await job()
+      } finally {
+        const next = queue.shift()
+        if (next) next() // takes over the place
+        else running -= 1
+      }
+    },
   }
 }
 

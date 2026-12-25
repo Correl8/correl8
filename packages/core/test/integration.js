@@ -95,3 +95,18 @@ test('deleting by id, by field and by period', async () => {
   await assert.rejects(correl8.deleteOthers('gone', []), /2 of 2 documents/)
   assert.equal(await correl8.deleteOthers('gone', [], { gte: '2026-12-06', lt: '2026-12-07' }), 1)
 })
+
+test('more ids than Elasticsearch takes at once', async () => {
+  const start = Date.parse('2026-01-01T00:00:00Z')
+  const docs = Array.from({ length: 21_000 }, (_, n) => ({ id: n, source: { '@timestamp': new Date(start + n * 60e3).toISOString(), demo: { n } } }))
+  await correl8.ensureIndex('many', fields)
+  await correl8.indexAll('many', docs)
+  await refresh()
+  const ids = docs.map(({ id }) => id).filter((id) => id !== 5 && id !== 20_500)
+  assert.equal(await correl8.deleteWhere('many', { 'demo.n': [5, 6, 7] }, { gte: docs[6].source['@timestamp'], except: ids }), 0)
+  assert.equal(await correl8.deleteOthers('many', ids, { gte: docs[0].source['@timestamp'], lt: docs[20_000].source['@timestamp'] }), 1)
+  await refresh()
+  assert.equal(await correl8.deleteOthers('many', ids), 1)
+  await refresh()
+  assert.equal((await raw.count({ index: `${base}-many` })).count, 20_998)
+})

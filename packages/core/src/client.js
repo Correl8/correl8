@@ -8,6 +8,7 @@ const MAX_DOCS = 500
 const MAX_BYTES = 5e6
 const FEW = 10 // documents that deleteOthers() may always delete
 const MOST_DELETED = 1 / 3 // of the index, if there are more
+const MAX_IDS = 10_000 // that Elasticsearch takes in one clause
 const ATTEMPTS = 5
 const BUSY = new Set([429, 503])
 
@@ -138,12 +139,18 @@ export class Correl8 {
     return response.deleted
   }
 
-  /** Deletes the documents whose fields have one of the given values: {'demo.id': ['a', 'b']}. */
-  async deleteWhere(name, fields) {
+  /**
+   * Deletes the documents whose fields have one of the given values: {'demo.id': ['a', 'b']}.
+   * @param {{gte?: *, lt?: *, except?: Array}} [options] only those of a period; not those with these ids
+   */
+  async deleteWhere(name, fields, { gte, lt, except = [] } = {}) {
     const filter = Object.entries(fields).map(([field, values]) => ({ terms: { [field]: [values].flat() } }))
     if (!filter.length) throw new TypeError('deleteWhere needs a field')
+    if (gte || lt) filter.push({ range: { '@timestamp': { ...(gte && { gte }), ...(lt && { lt }) } } })
     const response = await this.client.deleteByQuery({
-      index: this.indexName(name), query: { bool: { filter } }, conflicts: 'proceed',
+      index: this.indexName(name),
+      query: { bool: { filter, must_not: withIds(except) } },
+      conflicts: 'proceed',
     })
     return response.deleted
   }
@@ -155,12 +162,12 @@ export class Correl8 {
   async deleteOthers(name, ids, period) {
     const index = this.indexName(name)
     const filter = period ? [{ range: { '@timestamp': period } }] : []
-    const query = { bool: { filter, must_not: [{ ids: { values: ids.map(String) } }] } }
+    const query = { bool: { filter, must_not: withIds(ids) } }
     const { count: others } = await this.client.count({ index, query })
     if (!others) return 0
     const { count: total } = await this.client.count({ index, query: { bool: { filter } } })
     if ((!ids.length && !period) || (others > FEW && others > total * MOST_DELETED)) {
-      throw new Error(`${others} of ${total} documents in ${index} are not in the source any more. That is too many to delete without asking.`)
+      throw new Error(`${others} of ${total} documents in ${index} are not in the source any more. That is too many to delete without asking. If it is right, delete them on the command line: correl8 delete`)
     }
     const { deleted } = await this.client.deleteByQuery({ index, query, conflicts: 'proceed' })
     return deleted
@@ -173,6 +180,13 @@ export class Correl8 {
   async close() {
     await this.client.close()
   }
+}
+
+/** Clauses that match the documents with these ids. */
+function withIds(ids) {
+  const clauses = []
+  for (let i = 0; i < ids.length; i += MAX_IDS) clauses.push({ ids: { values: ids.slice(i, i + MAX_IDS).map(String) } })
+  return clauses
 }
 
 function reasonOf(error) {

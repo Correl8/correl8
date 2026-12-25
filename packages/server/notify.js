@@ -47,8 +47,10 @@ export function createNotifier({ store, connections, log, mailTo, send = sendMai
   }
 
   function hasFailedAgain(adapter) {
-    const latest = store.runs(adapter.id, FAILURES + 1).filter((run) => run.status !== 'running').slice(0, FAILURES)
-    return latest.length === FAILURES && latest.every((run) => run.status !== 'ok')
+    const runs = store.runs(adapter.id, 50).filter((run) => run.status !== 'running')
+    const success = runs.findIndex((run) => run.status === 'ok')
+    // Those that somebody started by hand don't count: that person sees how they went
+    return runs.slice(0, success < 0 ? undefined : success).filter((run) => run.trigger === 'schedule').length >= FAILURES
   }
 }
 

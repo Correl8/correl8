@@ -32,6 +32,12 @@ test('only missing fields are added to an existing index', () => {
   assert.deepEqual(missingFields(wanted, wanted), {})
 })
 
+test('a field that is a value here and an object there is an error', () => {
+  const [wanted, old] = [createMapping({ demo: { month: { number: 'long' } } }), createMapping({ demo: { month: 'long' } })]
+  assert.throws(() => missingFields(wanted, old), /demo\.month is of type long in the index, but has to be an object/)
+  assert.throws(() => missingFields(old, wanted), /demo\.month is an object in the index, but has to be of type long/)
+})
+
 test('old keyword fields get a length limit and keep their other options', () => {
   const wanted = createMapping({})
   const existing = structuredClone(wanted)

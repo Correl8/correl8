@@ -8,7 +8,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createCipher } from './cipher.js'
 import { LockedError } from './errors.js'
 
-// Append only: each entry brings the file one version forward.
+// Append only: each entry brings the file one version forward. An entry may only add tables, and columns that
+// can be empty: after a deployment that fails, the release before it goes on with the same file.
 const MIGRATIONS = [`
   CREATE TABLE settings (
     owner TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, secret INTEGER NOT NULL,
@@ -17,7 +18,7 @@ const MIGRATIONS = [`
   CREATE TABLE tokens (provider TEXT PRIMARY KEY, value TEXT NOT NULL, updated INTEGER NOT NULL) STRICT;
   CREATE TABLE signins (state TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL) STRICT;
   CREATE TABLE progress (
-    adapter TEXT NOT NULL, stream TEXT NOT NULL, cursor INTEGER, state TEXT,
+    adapter TEXT NOT NULL, stream TEXT NOT NULL, cursor INTEGER, state TEXT, attempted INTEGER,
     PRIMARY KEY (adapter, stream)
   ) STRICT;
   CREATE TABLE adapters (
@@ -67,7 +68,7 @@ export class Store {
   #migrate() {
     this.#transaction(() => {
       const version = this.#db.prepare('PRAGMA user_version').get().user_version
-      if (version > MIGRATIONS.length) throw new Error('The database was made by a newer version of Correl8')
+      if (version >= MIGRATIONS.length) return // newer is fine, see above
       for (const sql of MIGRATIONS.slice(version)) this.#db.exec(sql)
       this.#db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`)
     })
@@ -118,7 +119,7 @@ export class Store {
         }
         const secret = schema[name].secret ? 1 : 0
         const stored = secret ? this.#cipher.encrypt(value, `settings/${owner}/${name}`) : JSON.stringify(value)
-        this.#sql(`INSERT INTO settings VALUES (?, ?, ?, ?)
+        this.#sql(`INSERT INTO settings (owner, name, value, secret) VALUES (?, ?, ?, ?)
           ON CONFLICT DO UPDATE SET value = excluded.value, secret = excluded.secret`).run(owner, name, stored, secret)
       }
     })
@@ -132,7 +133,7 @@ export class Store {
   }
 
   saveTokens(provider, tokens) {
-    this.#sql(`INSERT INTO tokens VALUES (?, ?, ?)
+    this.#sql(`INSERT INTO tokens (provider, value, updated) VALUES (?, ?, ?)
       ON CONFLICT DO UPDATE SET value = excluded.value, updated = excluded.updated`)
       .run(provider, this.#cipher.encrypt(tokens, `tokens/${provider}`), this.now())
   }
@@ -145,7 +146,7 @@ export class Store {
 
   saveSignin(state, value, ttl) {
     this.#sql('DELETE FROM signins WHERE expires <= ?').run(this.now())
-    this.#sql('INSERT INTO signins VALUES (?, ?, ?)').run(state, JSON.stringify(value), this.now() + ttl)
+    this.#sql('INSERT INTO signins (state, value, expires) VALUES (?, ?, ?)').run(state, JSON.stringify(value), this.now() + ttl)
   }
 
   /** Returns a sign-in once, if it hasn't expired. */
@@ -157,18 +158,25 @@ export class Store {
   // Progress: how far a stream has been checked, and a small value the adapter keeps for itself
 
   progress(adapter, stream = '') {
-    const row = this.#sql('SELECT cursor, state FROM progress WHERE adapter = ? AND stream = ?').get(adapter, stream)
+    const row = this.#sql('SELECT cursor, state, attempted FROM progress WHERE adapter = ? AND stream = ?').get(adapter, stream)
     return {
       cursor: row?.cursor === null || row?.cursor === undefined ? undefined : new Date(row.cursor),
       state: row?.state ? JSON.parse(row.state) : undefined,
+      attempted: row?.attempted ? new Date(row.attempted) : undefined,
     }
   }
 
   /** Saves both at once. Leave one out to keep it. */
   saveProgress(adapter, stream, { cursor, state }) {
-    this.#sql(`INSERT INTO progress VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET
+    this.#sql(`INSERT INTO progress (adapter, stream, cursor, state) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET
       cursor = coalesce(excluded.cursor, cursor), state = coalesce(excluded.state, state)`)
       .run(adapter, stream, cursor ? cursor.getTime() : null, state === undefined ? null : JSON.stringify(state))
+  }
+
+  /** Remembers that a stream had its turn, however it went. */
+  noteAttempt(adapter, stream) {
+    this.#sql(`INSERT INTO progress (adapter, stream, attempted) VALUES (?, ?, ?)
+      ON CONFLICT DO UPDATE SET attempted = excluded.attempted`).run(adapter, stream, this.now())
   }
 
   resetProgress(adapter) {
@@ -206,7 +214,7 @@ export class Store {
     const token = crypto.randomUUID()
     const taken = this.#transaction(() => {
       this.#sql('DELETE FROM locks WHERE name = ? AND expires <= ?').run(name, this.now())
-      return this.#sql('INSERT INTO locks VALUES (?, ?, ?) ON CONFLICT DO NOTHING').run(name, token, this.now() + ttl).changes
+      return this.#sql('INSERT INTO locks (name, token, expires) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').run(name, token, this.now() + ttl).changes
     })
     if (!taken) throw new LockedError(name)
     return {
@@ -263,6 +271,12 @@ export class Store {
     return this.#sql('SELECT * FROM runs WHERE adapter = ? ORDER BY id DESC LIMIT ?').all(adapter, limit).map(toRun)
   }
 
+  /** When the adapter first ran, as far as the history goes. */
+  firstRun(adapter) {
+    const { started } = this.#sql('SELECT min(started) AS started FROM runs WHERE adapter = ?').get(adapter)
+    return started ? new Date(started) : undefined
+  }
+
   // Accounts for the web interface
 
   users() {
@@ -275,14 +289,14 @@ export class Store {
   }
 
   saveUser({ id = crypto.randomUUID(), name, password }) {
-    this.#sql(`INSERT INTO users VALUES (?, ?, ?, ?)
+    this.#sql(`INSERT INTO users (id, name, password, created) VALUES (?, ?, ?, ?)
       ON CONFLICT (name) DO UPDATE SET password = excluded.password`).run(id, name, password, this.now())
     return this.userByName(name)
   }
 
   saveSession(key, user) {
     this.#sql('DELETE FROM sessions WHERE seen < ?').run(this.now() - SESSIONS_KEPT)
-    this.#sql('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(key, user, this.now(), this.now())
+    this.#sql('INSERT INTO sessions (key, user, created, seen) VALUES (?, ?, ?, ?)').run(key, user, this.now(), this.now())
   }
 
   /** The user of a session that was used less than `maxIdle` ms ago. */

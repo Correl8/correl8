@@ -11,7 +11,7 @@ import { describeError, Logger } from './log.js'
 
 const LOCK_TTL = 5 * 60e3
 const RENEW_EVERY = 60e3
-const RUN_TIME = duration('10m') // no new window is started after this; the next run goes on
+export const RUN_TIME = duration('10m') // no new window is started after this; the next run goes on
 const FUTURE_TOLERANCE = 60e3
 
 /**
@@ -23,6 +23,7 @@ const FUTURE_TOLERANCE = 60e3
  * @param {string} [options.trigger] manual, schedule or web
  * @param {Date} [options.from] import this period instead of going on from the cursor
  * @param {Date} [options.to]
+ * @param {boolean} [options.again] forget what has been read, and begin from the beginning
  * @param {AbortSignal} [options.signal]
  * @param {Logger} [options.log]
  * @param {typeof fetch} [options.fetch]
@@ -32,7 +33,7 @@ const FUTURE_TOLERANCE = 60e3
  * @throws {LockedError} if the adapter is already running
  */
 export async function runAdapter({
-  adapter, store, correl8, connections, trigger = 'manual', from, to, signal,
+  adapter, store, correl8, connections, trigger = 'manual', from, to, again = false, signal,
   log = new Logger(), fetch = globalThis.fetch, now = Date.now, runTime = RUN_TIME, retryDelay,
 }) {
   const lock = store.lock(`run/${adapter.id}`, LOCK_TTL)
@@ -42,6 +43,7 @@ export async function runAdapter({
   }, RENEW_EVERY)
   renewal.unref()
 
+  if (again) store.resetProgress(adapter.id)
   store.closeAbandonedRuns(adapter.id)
   const runId = store.startRun(adapter.id, trigger)
   const totals = { indexed: 0, windows: 0 }
@@ -58,24 +60,28 @@ export async function runAdapter({
     const streams = adapter.streams
       ? (await adapter.streams(createContext({ ...base, signal: withTimeout(stop, adapter) }))).map(toStream)
       : [{ key: '' }]
-    // The one that is furthest behind goes first. With hundreds of streams a run may end before the last
-    // ones, and in a fixed order their turn would never come.
-    const position = (stream) => store.progress(adapter.id, stream.key).cursor?.getTime() ?? 0
-    streams.sort((a, b) => position(a) - position(b))
+    // The one that has waited longest goes first. With hundreds of streams, or a few that hang, a run may
+    // end before the last ones, and in a fixed order their turn would never come.
+    const lastTurn = new Map(streams.map((stream) => [stream, store.progress(adapter.id, stream.key).attempted?.getTime() ?? 0]))
+    streams.sort((a, b) => lastTurn.get(a) - lastTurn.get(b))
     const deadline = now() + runTime
 
-    for (const stream of streams) {
+    for (const [i, stream] of streams.entries()) {
       if (now() >= deadline) {
         caughtUp = false
+        // The next scheduled run begins with these. For a period given by hand there is none.
+        if (from) errors.push({ stream: '', error: new Error(`The time ran out before ${streams.length - i} of ${streams.length} parts were read. Import the period again, or on the command line, where there is no limit.`) })
         break
       }
+      store.noteAttempt(adapter.id, stream.key)
       try {
         const done = await runStream({ ...base, stream, from, to, stop, deadline })
         caughtUp &&= done
       } catch (error) {
         stop.throwIfAborted()
-        errors.push({ stream: stream.key, error })
-        log.error(stream.key ? `${stream.title ?? stream.key}:` : 'Import failed:', error)
+        const title = stream.title ?? stream.key
+        errors.push({ stream: stream.key, title, error })
+        log.error(title ? `${title}:` : 'Import failed:', error)
         if (error instanceof SettingsError) break // the other streams would fail the same way
       }
     }
@@ -85,7 +91,7 @@ export async function runAdapter({
   } finally {
     clearInterval(renewal)
     const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
-    const text = errors.map(({ stream, error }) => (stream ? `${stream}: ` : '') + describeError(error)).join('\n')
+    const text = errors.map(({ title, error }) => (title ? `${title}: ` : '') + describeError(error)).join('\n')
     store.finishRun(runId, { ...totals, status, error: text ? log.redact(text) : undefined })
     lock.release()
   }
@@ -104,15 +110,15 @@ async function runStream(options) {
     const signal = withTimeout(stop, adapter)
     const progress = { state: store.progress(adapter.id, stream.key).state }
     const ctx = createContext({ ...options, signal, progress, from, to })
-    await untilAborted(adapter.import(ctx), signal)
+    const left = await untilAborted(adapter.import(ctx), signal) === false
     // Only now: if the import fails, the next run repeats this window.
     store.saveProgress(adapter.id, stream.key, { cursor, state: progress.changed ? progress.state : undefined })
     totals.windows += 1
+    return !left
   }
 
   if (!window) {
-    await runWindow(options.from, options.to ?? new Date(now()), undefined)
-    return true
+    return runWindow(options.from, options.to ?? new Date(now()), undefined)
   }
 
   const manual = Boolean(options.from)
@@ -126,6 +132,7 @@ async function runStream(options) {
     store.saveProgress(adapter.id, stream.key, { cursor: new Date(position) })
   }
 
+  let done = true
   for (let count = 0; position < end || count === 0; count++) {
     if (!manual && count >= window.perRun) return false
     if (now() >= deadline) {
@@ -138,12 +145,12 @@ async function runStream(options) {
     const from = manual ? position : position - window.overlap
     // A period given by hand moves the cursor only if it continues from it. It never moves back.
     const moves = manual ? saved.cursor && position <= saved.cursor.getTime() && to > saved.cursor.getTime() : true
-    if (to > from) await runWindow(new Date(from), new Date(to), moves ? new Date(to) : undefined)
+    if (to > from && !await runWindow(new Date(from), new Date(to), moves ? new Date(to) : undefined)) done = false
     if (moves) saved.cursor = new Date(to)
     position = to
     if (position >= end) break
   }
-  return true
+  return done
 }
 
 /** Where to begin the first time: after what is stored already, or as far back as the adapter says. */
@@ -283,10 +290,13 @@ export function createContext({
       return count
     },
 
-    /** Deletes what the source says is gone: documents that have one of the values in the field. */
-    async remove(name, fields) {
+    /**
+     * Deletes what the source says is gone: documents that have one of the values in the field.
+     * @param {{gte?: *, lt?: *, except?: Array}} [options] only those of a period; not those with these ids
+     */
+    async remove(name, fields, options) {
       checkIndex(name)
-      return correl8.deleteWhere(name, fields)
+      return correl8.deleteWhere(name, fields, options)
     },
 
     state: {

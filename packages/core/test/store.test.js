@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { LockedError, Store } from '../src/index.js'
@@ -51,14 +52,31 @@ test('another key can\'t read the secrets, and the error says why', (t) => {
   assert.throws(() => new Store({ file, secretKey: 'short' }), /at least 32 characters/)
 })
 
+test('the release before this one can use a file with later additions', (t) => {
+  const { store, file } = setup(t)
+  store.saveSettings('demo', { key: 'top secret' }, schema)
+  const db = new DatabaseSync(file)
+  db.exec('ALTER TABLE settings ADD COLUMN later TEXT; ALTER TABLE sessions ADD COLUMN later TEXT; CREATE TABLE more (x TEXT); PRAGMA user_version = 99')
+  const older = new Store({ file, secretKey: TEST_SECRET })
+  older.saveSettings('demo', { key: 'another one' }, schema)
+  assert.equal(older.settings('demo').key, 'another one')
+  older.saveSession('key', older.saveUser({ name: 'me', password: 'x' }).id)
+  older.close()
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 99)
+  db.close()
+})
+
 test('progress keeps what isn\'t given', (t) => {
   const { store } = setup(t)
-  assert.deepEqual(store.progress('demo'), { cursor: undefined, state: undefined })
+  const nothing = { cursor: undefined, state: undefined, attempted: undefined }
+  assert.deepEqual(store.progress('demo'), nothing)
   store.saveProgress('demo', '', { cursor: new Date(5000), state: { token: 'x' } })
   store.saveProgress('demo', '', { cursor: new Date(6000) })
-  assert.deepEqual(store.progress('demo'), { cursor: new Date(6000), state: { token: 'x' } })
+  store.noteAttempt('demo', '')
+  store.saveProgress('demo', '', { cursor: new Date(7000) })
+  assert.deepEqual(store.progress('demo'), { cursor: new Date(7000), state: { token: 'x' }, attempted: new Date(store.now()) })
   store.saveProgress('demo', 'b', { state: 1 })
-  assert.deepEqual(store.progress('demo', 'b'), { cursor: undefined, state: 1 })
+  assert.deepEqual(store.progress('demo', 'b'), { ...nothing, state: 1 })
   store.resetProgress('demo')
   assert.equal(store.progress('demo').cursor, undefined)
 })

@@ -50,7 +50,7 @@ function createWorld(t, { now = '2026-06-15T12:00:00+03:00', schedules = {}, hol
     world.runs.push({ id, trigger, from, to, at: Date.now() })
     const code = world.hold ? await new Promise((resolve) => { world.open.set(id, resolve) }) : id in world.codes ? world.codes[id] : 0
     if (world.records && code !== 75) store.finishRun(store.startRun(id, trigger), { status: code === 0 ? 'ok' : 'failed', error: code === 0 ? undefined : 'broken' })
-    return { code }
+    return { code, ...(world.reason && { reason: world.reason }) }
   }
   prepare(world)
   world.restart()
@@ -217,6 +217,13 @@ test('a process that dies without a word is written down as a failure', async (t
   assert.equal(world.runs.length, 1, 'and it waits')
 })
 
+test('an import that was stopped for its time says so in the history', async (t) => {
+  const world = createWorld(t, { schedules: { demo: '* * * * *' } })
+  Object.assign(world, { codes: { demo: 1 }, reason: 'Stopped because it took more than 20 minutes' })
+  await world.advance(MINUTE)
+  assert.deepEqual(world.store.runs('demo').map(({ status, error }) => [status, error]), [['failed', world.reason]])
+})
+
 test('a start that throws blocks nothing', async (t) => {
   const world = createWorld(t, { start: () => { throw new Error('no memory') }, schedules: { demo: '* * * * *' }, maxAtOnce: 1 })
   await world.advance(MINUTE)
@@ -308,7 +315,7 @@ test('stop starts nothing more, and waits for what is running', async (t) => {
   await world.advance(MINUTE)
   let stopped = false
   const stopping = world.scheduler.stop().then(() => { stopped = true })
-  await world.advance(10 * SECOND, SECOND)
+  await world.advance(5 * SECOND, SECOND)
   assert.equal(stopped, false)
   await world.finish('demo')
   await stopping
@@ -316,12 +323,12 @@ test('stop starts nothing more, and waits for what is running', async (t) => {
   assert.throws(() => world.scheduler.runNow('demo'), /stopped/)
 })
 
-test('stop waits for 20 seconds at most', async (t) => {
+test('stop waits for 10 seconds at most', async (t) => {
   const world = createWorld(t, { schedules: { demo: '1 * * * *' }, hold: true })
   await world.advance(MINUTE)
   let stopped = false
   const stopping = world.scheduler.stop().then(() => { stopped = true })
-  await world.advance(19 * SECOND, SECOND)
+  await world.advance(9 * SECOND, SECOND)
   assert.equal(stopped, false)
   await world.advance(SECOND)
   assert.equal(stopped, true)
@@ -336,5 +343,5 @@ test('all adapters are looked at every hour, receivers too', async (t) => {
   await world.advance(59 * MINUTE)
   assert.deepEqual(world.told, [])
   await world.advance(MINUTE)
-  assert.deepEqual(world.told, ['demo', 'plain', 'calendar', 'sheets', 'phone'])
+  assert.deepEqual(world.told, ['demo', 'plain', 'windowed', 'calendar', 'sheets', 'phone'])
 })

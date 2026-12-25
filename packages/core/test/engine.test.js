@@ -244,7 +244,7 @@ test('replaceAll deletes what the source no longer has, but not nearly everythin
   }
 })
 
-test('streams that are furthest behind go first, so the time of a run is enough for all in turn', async () => {
+test('streams that have waited longest go first, so the time of a run is enough for all in turn', async () => {
   let clock = Date.parse(NOW)
   const order = []
   const { adapter } = demo({
@@ -257,6 +257,60 @@ test('streams that are furthest behind go first, so the time of a run is enough 
   await testRun(adapter, { ...options, world: first.world })
   await testRun(adapter, { ...options, world: first.world })
   assert.deepEqual(order.slice(0, 3), ['a', 'b', 'c'])
+})
+
+test('a stream that hangs and fails every time doesn\'t keep the others from their turn', async () => {
+  let clock = Date.parse(NOW)
+  const order = []
+  const { adapter } = demo({
+    streams: () => ['a', 'b', 'c'], window: undefined,
+    async import(ctx) { order.push(ctx.stream.key); clock += 60_000; if (ctx.stream.key === 'a') throw new Error('hangs') },
+  })
+  const options = { now: () => clock, runTime: 50_000 }
+  const { world } = await testRun(adapter, options)
+  for (let i = 0; i < 3; i++) await testRun(adapter, { ...options, world })
+  assert.deepEqual(order, ['a', 'b', 'c', 'a'])
+})
+
+test('streams that a period given by hand had no time for are an error', async () => {
+  let clock = Date.parse(NOW)
+  const { adapter } = demo({ streams: () => ['a', 'b', 'c'], async import() { clock += 60_000 } })
+  const run = await testRun(adapter, { now: () => clock, from: ago(10), to: ago(5), runTime: 50_000 })
+  assert.equal(run.status, 'partial')
+  assert.match(run.errors[0].error.message, /before 2 of 3 parts were read/)
+})
+
+test('an import can leave something for the next run, and be told to begin again', async () => {
+  const seen = []
+  const { adapter } = demo({
+    window: undefined,
+    async import(ctx) { const done = (ctx.state.get() ?? 0) + 1; seen.push(done); ctx.state.set(done); return done >= 2 },
+  })
+  const first = await testRun(adapter, { now: NOW })
+  assert.deepEqual([first.status, first.more, first.caughtUp], ['ok', true, false])
+  const second = await testRun(adapter, { now: NOW, world: first.world })
+  assert.equal(second.more, false)
+  await testRun(adapter, { now: NOW, world: first.world, again: true })
+  assert.deepEqual(seen, [1, 2, 1])
+})
+
+test('remove deletes by field, within a period, and spares some', async () => {
+  let remove
+  const { adapter } = demo({
+    window: undefined,
+    async import(ctx) {
+      if (remove) await ctx.remove('demo', { 'demo.n': [7] }, remove)
+      else await ctx.index('demo', [1, 2, 3, 4].map((n) => ({ id: n, start: ago(n), data: { demo: { n: n === 4 ? 8 : 7 } } })))
+    },
+  })
+  const { world } = await testRun(adapter, { now: NOW })
+  const ids = () => [...world.elastic.stores.get('test-demo').docs.keys()]
+  remove = { gte: ago(2).toISOString(), except: [1] }
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(ids(), ['1', '3', '4'])
+  remove = {}
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(ids(), ['4'])
 })
 
 test('a period given by hand that takes too long says how far it came', async () => {

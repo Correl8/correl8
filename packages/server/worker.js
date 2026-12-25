@@ -4,15 +4,15 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 
 const CLI = path.resolve(import.meta.dirname, '../cli/correl8.js')
-const TIME_LIMIT = 20 * 60e3
-const GRACE = 10e3 // from SIGTERM to SIGKILL
+const GRACE = 35e3 // from SIGTERM to SIGKILL: a sign-in may be being renewed, which takes at most 30 s
 
 /**
  * @param {object} options
  * @param {import('correl8').Logger} options.log
+ * @param {(id: string) => number} options.timeLimit after how many ms an import is stopped
  * @param {string[]} [options.command] the program and its first arguments
  */
-export function createWorker({ log, command = [process.execPath, CLI], timeLimit = TIME_LIMIT, grace = GRACE }) {
+export function createWorker({ log, timeLimit, command = [process.execPath, CLI], grace = GRACE }) {
   const children = new Map() // process -> a promise that ends with it
 
   function end(child) {
@@ -23,17 +23,18 @@ export function createWorker({ log, command = [process.execPath, CLI], timeLimit
 
   return {
     /** @returns {Promise<{code: number|null, reason?: string}>} code null: killed, or never started */
-    start(id, { trigger = 'schedule', from, to } = {}) {
+    start(id, { trigger = 'schedule', from, to, again } = {}) {
       const [program, ...first] = command
-      const args = [...first, 'run', id, '--trigger', trigger, ...(from ? ['--from', from] : []), ...(to ? ['--to', to] : [])]
+      const args = [...first, 'run', id, '--trigger', trigger, ...(from ? ['--from', from] : []), ...(to ? ['--to', to] : []), ...(again ? ['--again'] : [])]
       // The same environment and folder, so that it finds the same settings file
       const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+      const longest = timeLimit(id)
       let reason
       const limit = setTimeout(() => {
-        reason = `Stopped because it took more than ${Math.round(timeLimit / 60e3)} minutes`
+        reason = `Stopped because it took more than ${Math.round(longest / 60e3)} minutes`
         log.warn(`${id}: ${reason}`)
         end(child)
-      }, timeLimit)
+      }, longest)
       createInterface({ input: child.stdout }).on('line', (line) => log.info(`${id}: ${line}`))
       createInterface({ input: child.stderr }).on('line', (line) => log.error(`${id}: ${line}`))
 

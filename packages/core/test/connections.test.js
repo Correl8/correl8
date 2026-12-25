@@ -32,7 +32,7 @@ const signIn = async ({ connections }, provider, scopes = ['read']) => {
 
 test('sign-in from the first address to the saved tokens', async () => {
   const world = setup([{ url: 'https://plain.example/token', body: { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 } }])
-  assert.deepEqual(world.connections.status('plain'), { title: 'Plain', configured: true, connected: false, scopes: [] })
+  assert.deepEqual(world.connections.status('plain'), { title: 'Plain', configured: true, connected: false, refused: false, scopes: [] })
   const url = new URL(world.connections.authorizeUrl('plain', ['read', 'write']))
   assert.equal(url.searchParams.get('scope'), 'read write')
   assert.equal(url.searchParams.get('redirect_uri'), 'https://me.example/authcallback')
@@ -126,8 +126,68 @@ test('a revoked sign-in says to connect again; a passing fault doesn\'t', async 
   await signIn(world, 'plain')
   await assert.rejects(world.connections.accessToken('plain'), (e) => !(e instanceof ConnectError) && /temporarily_unavailable/.test(e.message))
   assert.equal(world.store.tokens('plain').refreshToken, 'refresh-1')
+  assert.equal(world.connections.status('plain').refused, false)
   await assert.rejects(world.connections.accessToken('plain'), (e) => e instanceof ConnectError && /Connect it again/.test(e.message))
   assert.equal(world.store.isLocked('refresh/plain'), false)
+  assert.deepEqual([world.connections.status('plain').refused, world.connections.status('plain').connected], [true, false])
+})
+
+test('a refused sign-in is forgotten when it works again, and by a new sign-in', async () => {
+  let n = 0
+  const good = () => ({ access_token: `access-${++n}`, refresh_token: `refresh-${n}`, expires_in: 60 })
+  const world = setup([
+    { url: 'https://plain.example/token', body: good, times: 1 },
+    { url: 'https://plain.example/token', status: 400, body: { error: 'invalid_grant' }, times: 1 },
+    { url: 'https://plain.example/token', body: good },
+  ])
+  await signIn(world, 'plain')
+  await assert.rejects(world.connections.accessToken('plain'), ConnectError)
+  assert.equal(world.connections.status('plain').refused, true)
+  assert.equal(await world.connections.accessToken('plain'), 'access-2')
+  assert.deepEqual([world.connections.status('plain').refused, world.connections.status('plain').connected], [false, true])
+  world.store.saveTokens('plain', { ...world.store.tokens('plain'), refused: true })
+  await signIn(world, 'plain')
+  assert.equal(world.connections.status('plain').refused, false)
+})
+
+/** Signed in, and a refresh is under way that ends with answer(). */
+async function refreshing() {
+  let answer
+  const world = setup([
+    { url: 'https://plain.example/token', body: { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 60 }, times: 1 },
+    { url: 'https://plain.example/token', times: 1, body: () => new Promise((resolve) => { answer = () => resolve({ access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 }) }) },
+    { url: 'https://plain.example/token', body: { access_token: 'access-new', refresh_token: 'refresh-new', expires_in: 3600 } },
+  ])
+  await signIn(world, 'plain')
+  const token = world.connections.accessToken('plain')
+  while (!answer) await new Promise((resolve) => setImmediate(resolve))
+  return { world, token, answer }
+}
+
+test('settled() waits for tokens that are on their way', async () => {
+  const { world, answer } = await refreshing()
+  let settled = false
+  const waiting = world.connections.settled().then(() => { settled = true })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(settled, false)
+  answer()
+  await waiting
+  assert.equal(world.store.tokens('plain').refreshToken, 'refresh-2')
+})
+
+test('a refresh that ends late undoes neither a disconnection nor a new sign-in', async () => {
+  const first = await refreshing()
+  const gone = first.world.connections.disconnect('plain')
+  first.answer()
+  await Promise.all([gone, first.token])
+  assert.equal(first.world.store.tokens('plain'), undefined)
+
+  const second = await refreshing()
+  const again = signIn(second.world, 'plain')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  second.answer()
+  await Promise.all([again, second.token])
+  assert.equal(second.world.store.tokens('plain').refreshToken, 'refresh-new')
 })
 
 test('a provider with its own format', async () => {

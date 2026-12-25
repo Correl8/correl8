@@ -68,6 +68,18 @@ test('stale: runs go well, but nothing new comes', () => {
   assert.deepEqual(health(), ['paused', ''])
 })
 
+test('an adapter that never got anything is stale too, counted from its first run', () => {
+  const { clock, store, health, configure, finish } = setup()
+  configure()
+  store.saveSchedule('demo', { cron: '5 * * * *', enabled: true })
+  clock.time += 100 * DAY
+  finish({ status: 'ok' })
+  assert.deepEqual(health(), ['ok', ''])
+  clock.time += 5 * DAY
+  finish({ status: 'ok' })
+  assert.deepEqual(health(), ['stale', 'Nothing has come in 5 days'])
+})
+
 test('staleAfter: null means that silence is normal', () => {
   const { clock, store, health, configure } = setup({ staleAfter: null })
   configure()
@@ -99,4 +111,6 @@ test('sign-in: first the client, then the connection, then the scopes', () => {
   assert.equal(health()[0], 'unconfigured')
   store.saveTokens('plain', { accessToken: 'a', refreshToken: 'r', scopes: ['read', 'other'] })
   assert.deepEqual(health(), ['paused', ''])
+  store.saveTokens('plain', { ...store.tokens('plain'), refused: true })
+  assert.deepEqual(health(), ['unconfigured', 'Plain no longer accepts the sign-in. Connect it again.'])
 })

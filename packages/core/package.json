@@ -10,7 +10,7 @@
     "dayjs": "^1.11.23"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.16"
   },
   "scripts": {
     "test": "TZ=Europe/Helsinki node --test test/*.test.js",

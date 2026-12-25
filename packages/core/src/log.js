@@ -24,7 +24,20 @@ export class Logger {
       this.#secrets.add(value)
       this.#secrets.add(encodeURIComponent(value))
       this.#secrets.add(JSON.stringify(value).slice(1, -1))
+      this.#hideAddress(value)
     }
+  }
+
+  /** Errors show an address without its login and query, and a secret one can also be so in its path. */
+  #hideAddress(value) {
+    if (!/^https?:/i.test(value) || !URL.canParse(value)) return
+    const { origin, pathname, password } = new URL(value)
+    if (pathname.length >= SHORTEST_SECRET) this.#secrets.add(origin + pathname)
+    this.#secrets.add(password)
+    try {
+      this.#secrets.add(decodeURIComponent(password))
+    } catch { /* it isn't encoded */ }
+    for (const text of this.#secrets) if (text.length < SHORTEST_SECRET) this.#secrets.delete(text)
   }
 
   redact(text) {

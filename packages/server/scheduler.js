@@ -11,7 +11,7 @@ const HOUR = 60 * MINUTE
 const FIRST_WAIT = 5 * MINUTE
 const LONGEST_WAIT = 23 * HOUR // a little less than a day, or a daily import would miss every other day
 const SPREAD = 5 * MINUTE // missed runs are made up for within this time after the start
-const PATIENCE = 20e3
+const PATIENCE = 10e3 // for running imports at the end; then they are asked to stop
 const EXIT = { ok: 0, settings: 2, running: 75 }
 
 /** Throws an error with a message for the user if the cron line isn't usable. */
@@ -36,7 +36,7 @@ export function parseCron(line) {
  * @param {Map<string, object>} options.adapters
  * @param {import('correl8').Store} options.store
  * @param {import('correl8').Logger} options.log
- * @param {(id: string, options: {trigger: string, from?: string, to?: string}) => Promise<{code: number|null, reason?: string}>} options.start
+ * @param {(id: string, options: {trigger: string, from?: string, to?: string, again?: boolean}) => Promise<{code: number|null, reason?: string}>} options.start
  *   runs one import. Codes: 0 done, 1 failed, 2 settings missing, 75 already running, null killed
  * @param {(adapter: object) => Promise<void>} [options.notify] called when the health may have changed
  * @param {number} [options.maxAtOnce]
@@ -218,6 +218,7 @@ export function createScheduler({ adapters, store, log, start, notify, maxAtOnce
       const [latest] = store.runs(id, 1)
       if (!latest || latest.id <= before) store.finishRun(store.startRun(id, trigger), { status: 'failed', error })
       else if (latest.status === 'running') store.finishRun(latest.id, { status: 'failed', error })
+      else if (reason) store.finishRun(latest.id, { ...latest, error: reason }) // it only knows that it was stopped
       state.failures += 1
       state.failedAt = now()
       state.signature = signatureOf(state.adapter)
@@ -268,14 +269,14 @@ export function createScheduler({ adapters, store, log, start, notify, maxAtOnce
      * @returns {Promise<{code: number|null}>} when it has ended; never rejected
      * @throws {LockedError} at once, if it is running already
      */
-    runNow(id, { from, to } = {}) {
+    runNow(id, { from, to, again } = {}) {
       const state = states.get(id)
       if (!state) throw new TypeError(`There is no import "${id}"`)
       if (stopped) throw new Error('The scheduler has been stopped')
       if (isRunning(id) || store.isLocked(`run/${id}`)) throw new LockedError(id)
       state.failures = 0
       plan(state)
-      const done = enqueue(state, { trigger: 'web', from, to })
+      const done = enqueue(state, { trigger: 'web', from, to, ...(again && { again }) })
       startNext()
       arm()
       return done

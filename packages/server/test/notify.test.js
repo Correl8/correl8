@@ -28,9 +28,9 @@ function createWorld(t, options = {}) {
       const notify = createNotifier({ store, connections, log, now, mailTo: 'me@example.com', send: (mail) => world.send(mail), ...options })
       world.notify = (id) => notify(adapters.get(id))
     },
-    async run(id, status, error) {
+    async run(id, status, error, trigger = 'schedule') {
       clock.time += 60e3
-      store.finishRun(store.startRun(id, 'schedule'), { status, error })
+      store.finishRun(store.startRun(id, trigger), { status, error })
       await world.notify(id)
     },
     subjects: () => mails.map(({ subject }) => subject),
@@ -64,6 +64,18 @@ test('one message for an outage and one when it is over, also over restarts', as
   await world.run('demo', 'failed', 'broken')
   assert.equal(world.mails.length, 3, 'a new outage')
   assert.ok(!world.lines.join().includes(SECRETS.key))
+})
+
+test('imports started by hand send no mail, and scheduled ones do in spite of them', async (t) => {
+  const world = createWorld(t)
+  await world.run('demo', 'ok')
+  await world.run('demo', 'partial', 'the time ran out', 'web')
+  await world.run('demo', 'partial', 'the time ran out', 'web')
+  await world.run('demo', 'failed', 'broken')
+  assert.deepEqual(world.mails, [])
+  await world.run('demo', 'failed', 'broken', 'manual')
+  await world.run('demo', 'failed', 'broken')
+  assert.deepEqual(world.subjects(), ['Correl8: Demo is failing'])
 })
 
 test('a setting that is lost is an outage, but one that has never been given is not', async (t) => {

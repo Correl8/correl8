@@ -1,7 +1,7 @@
 export { Correl8, Correl8 as default } from './client.js'
 export { defineAdapter, duration, parseSettings, resolveSettings } from './adapter.js'
 export { buildDocument, dateDetails, timeSlice } from './document.js'
-export { createContext, createReceiver, hasToken, runAdapter } from './engine.js'
+export { createContext, createReceiver, hasToken, RUN_TIME, runAdapter } from './engine.js'
 export { CipherError } from './cipher.js'
 export { CLIENT_SETTINGS, Connections, ownerOf } from './connections.js'
 export { describeAdapter, HEALTH } from './health.js'

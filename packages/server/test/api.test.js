@@ -13,14 +13,14 @@ test('the list of adapters', async (t) => {
 
   const { body } = await world.signIn()('GET', '/api/adapters')
   assert.deepEqual(body.map(({ id, health }) => [id, health]), [
-    ['demo', 'ok'], ['plain', 'paused'], ['calendar', 'paused'], ['sheets', 'unconfigured'], ['phone', 'ok'],
+    ['demo', 'ok'], ['plain', 'paused'], ['windowed', 'paused'], ['calendar', 'paused'], ['sheets', 'unconfigured'], ['phone', 'ok'],
   ])
   assert.deepEqual(body[0], {
     id: 'demo', title: 'Demo', description: 'For tests', kind: 'import', health: 'ok', message: '', enabled: true,
     cron: '15 * * * *', nextRun: '2026-06-15T10:15:00.000Z', newestEvent: '2026-06-15T08:00:00.000Z', running: false,
     lastRun: { id: run, trigger: 'schedule', started: '2026-06-15T09:00:00.000Z', finished: '2026-06-15T09:00:00.000Z', status: 'ok', indexed: 3, windows: 1 },
   })
-  const calendar = body[2]
+  const calendar = body[3]
   assert.equal(calendar.nextRun, null, 'paused')
   assert.equal(calendar.newestEvent, null)
   assert.equal(calendar.lastRun, null)
@@ -43,7 +43,8 @@ test('the details of an adapter', async (t) => {
   assert.equal(body.suggestedCron, '15 * * * *')
   assert.ok(!('receiveUrl' in body))
 
-  assert.deepEqual((await call('GET', '/api/adapters/calendar')).body.connection, { provider: 'fake', title: 'Fake', configured: true, connected: true })
+  assert.deepEqual((await call('GET', '/api/adapters/calendar')).body.connection, { provider: 'fake', title: 'Fake', configured: true, connected: true, refused: false })
+  assert.equal(body.periods, false)
   assert.equal((await call('GET', '/api/adapters/sheets')).body.connection.connected, false, 'its permission is missing')
   for (const id of ['nothing', 'constructor', '__proto__']) assert.equal((await call('GET', `/api/adapters/${id}`)).status, 404)
 })
@@ -126,17 +127,23 @@ test('run now', async (t) => {
   const answer = await run()
   assert.equal(answer.status, 202)
   assert.deepEqual(answer.body, { ok: true })
-  assert.equal((await run({ from: '2026-01-31', to: '2026-02-28' })).status, 202)
+  assert.equal((await run({ from: '2026-01-31', to: '2026-02-28' }, 'windowed')).status, 202)
   assert.deepEqual(world.scheduler.calls, [
     ['runNow', 'demo', { from: undefined, to: undefined }],
-    ['runNow', 'demo', { from: '2026-01-31', to: '2026-02-28' }],
+    ['runNow', 'windowed', { from: '2026-01-31', to: '2026-02-28' }],
   ])
+  const windowed = (body) => run(body, 'windowed')
   assert.ok((await run({ from: '2026-02-30' })).body.fields.from)
   assert.ok((await run({ from: '--trigger' })).body.fields.from)
   assert.ok((await run({ from: 20260101 })).body.fields.from)
   assert.ok((await run({ from: '2026-02-02', to: '2026-02-01' })).body.fields.to)
   assert.ok((await run({ to: '2026-02-01' })).body.fields.from)
+  assert.match((await run({ from: '2026-01-31' })).body.error, /Demo has no periods/)
+  assert.equal((await windowed({ again: true })).status, 400)
+  assert.equal((await run({ again: 'yes' })).status, 400)
   assert.equal(world.scheduler.calls.length, 2)
+  assert.equal((await run({ again: true })).status, 202)
+  assert.deepEqual(world.scheduler.calls.at(-1), ['runNow', 'demo', { from: undefined, to: undefined, again: true }])
 
   world.scheduler.runNow = () => { throw new LockedError('demo') }
   const busy = await run({})
@@ -160,7 +167,7 @@ test('the run history', async (t) => {
   store.saveSchedule('calendar', { enabled: true })
   const list = (await call('GET', '/api/adapters')).body
   assert.equal(list[0].message, '401 for [hidden]')
-  assert.equal(list[2].message, '[hidden] [hidden] [hidden]')
+  assert.equal(list[3].message, '[hidden] [hidden] [hidden]')
 
   assert.equal((await call('GET', '/api/adapters/demo/runs?limit=1')).body.length, 1)
   for (const limit of ['0', '-1', 'all', '1.5']) assert.equal((await call('GET', `/api/adapters/demo/runs?limit=${limit}`)).status, 400)
@@ -191,7 +198,7 @@ test('a sign-in from the first click to the saved tokens', async (t) => {
   })
   const call = world.signIn()
   assert.deepEqual((await call('GET', '/api/connections')).body, [{
-    provider: 'fake', title: 'Fake', configured: false, connected: false, scopes: [],
+    provider: 'fake', title: 'Fake', configured: false, connected: false, refused: false, scopes: [],
     settings: [
       { name: 'clientId', type: 'string', label: 'Client ID', required: true, secret: false, value: null },
       { name: 'clientSecret', type: 'string', label: 'Client secret', required: true, secret: true, set: false },
@@ -223,6 +230,9 @@ test('a sign-in from the first click to the saved tokens', async (t) => {
   const [connection] = (await call('GET', '/api/connections')).body
   assert.equal(connection.connected, true)
   assert.deepEqual(connection.scopes, ['calendar'])
+  world.store.saveTokens('fake', { ...world.store.tokens('fake'), refused: true })
+  const [withdrawn] = (await call('GET', '/api/connections')).body
+  assert.deepEqual([withdrawn.connected, withdrawn.refused], [false, true])
 
   const gone = (await call('DELETE', '/api/connections/fake')).body
   assert.equal(gone.connected, false)

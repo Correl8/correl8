@@ -11,7 +11,7 @@ For the web interface in `packages/server/public`. JSON in and out, dates as ISO
 
 | | |
 |---|---|
-| `GET /api/session` | `{ user: { name } \| null, setupNeeded }`. `setupNeeded`: no account exists yet; make one with `correl8 user <name>` |
+| `GET /api/session` | `{ user: { name } \| null, setupNeeded, timeZone: 'Europe/Helsinki' }`. The time zone is that of schedules and periods. `setupNeeded`: no account exists yet; make one with `correl8 user <name>` |
 | `POST /api/login` | `{ name, password }` → `{ user }`. `429` after 10 failures in 15 minutes |
 | `POST /api/logout` | `{ ok: true }` |
 | `POST /api/password` | `{ current, password }` → `{ ok: true }`. Signs out all other sessions |
@@ -34,7 +34,9 @@ For the web interface in `packages/server/public`. JSON in and out, dates as ISO
     { name: 'key', type: 'string', label: 'API key', help: '…', required: true, secret: true, set: true },
     { name: 'unit', type: 'select', label: 'Unit', options: [{ value: 'kg', label: 'kg' }], value: 'kg', default: 'kg' },
   ],
-  connection: { provider: 'withings', title: 'Withings', configured: true, connected: true },   // or null
+  connection: { provider: 'withings', title: 'Withings', configured: true, connected: true, refused: false },   // or null
+  // refused: the provider no longer accepts the sign-in, so connected is false. The user has to connect again.
+  periods: true,           // false: it reads everything each time, or only what has changed, so there are no dates to choose
   suggestedCron: '40 * * * *',
   receiveUrl: 'https://…/receive/overland',       // receivers only
 }
@@ -44,7 +46,7 @@ For the web interface in `packages/server/public`. JSON in and out, dates as ISO
 |---|---|
 | `PUT /api/adapters/:id/settings` | `{ name: value, … }`, only what changes; `null` or `""` removes. → details |
 | `PUT /api/adapters/:id/schedule` | `{ cron, enabled }` → details. `400` if the cron line is invalid, or if settings are missing and `enabled`. `400` for a receiver: it has no schedule, `enabled` is always true, and `cron` and `nextRun` are null |
-| `POST /api/adapters/:id/runs` | `{ from?, to? }` (dates `YYYY-MM-DD`, `to` included) → `202 { ok: true }`. `409` if it is running already |
+| `POST /api/adapters/:id/runs` | `{ from?, to? }` (dates `YYYY-MM-DD`, `to` included), or `{ again: true }` to forget what has been read and begin from the beginning → `202 { ok: true }`. `409` if it is running already. `400` for dates if `periods` is false, and for `again` if it is true |
 | `GET /api/adapters/:id/runs?limit=50` | runs, newest first: like `lastRun`, with `error` |
 
 A run is `running`, `ok`, `partial` (something was stored, something failed) or `failed`.
@@ -53,7 +55,7 @@ A run is `running`, `ok`, `partial` (something was stored, something failed) or 
 
 | | |
 |---|---|
-| `GET /api/connections` | `[{ provider, title, configured, connected, scopes, settings: [as above], adapters: ['googlecalendar', …], redirectUri }]` |
+| `GET /api/connections` | `[{ provider, title, configured, connected, refused, scopes, settings: [as above], adapters: ['googlecalendar', …], redirectUri }]` |
 | `PUT /api/connections/:provider/settings` | `{ clientId, clientSecret }` → the connection |
 | `POST /api/connections/:provider/signin` | `{ adapter? }` → `{ url }`: send the browser there. Asks for the permissions of the adapter, or of all that use the provider |
 | `DELETE /api/connections/:provider` | forgets the sign-in → the connection |

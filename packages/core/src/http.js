@@ -55,8 +55,9 @@ export function createHttp({
     if (!text) return undefined
     try {
       return JSON.parse(text)
-    } catch (error) {
-      throw new Error(`${new URL(url).host} didn't answer with JSON`, { cause: error })
+    } catch {
+      // The reason isn't told: it quotes the answer
+      throw new Error(`${new URL(url).host} didn't answer with JSON`)
     }
   }
 

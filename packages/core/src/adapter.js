@@ -11,8 +11,8 @@ const KEYS = new Set([
 ])
 // Every receiver is open to the internet, so none works without a token.
 const RECEIVER_TOKEN = Object.freeze({
-  label: 'Token', secret: true, required: true,
-  help: 'The sender has to give it, as "Authorization: Bearer <token>" or "?token=<token>" in the address.',
+  label: 'Token', secret: true, required: true, shortest: 20,
+  help: 'At least 20 characters. The sender has to give it, as "Authorization: Bearer <token>" or "?token=<token>" in the address.',
 })
 const UNITS = { s: 1e3, m: 60e3, h: 3600e3, d: 86400e3 }
 
@@ -161,6 +161,7 @@ function parseValue(setting, raw) {
       return String(raw)
     default:
       if (typeof raw !== 'string') throw new Error('Must be text')
+      if (raw.trim().length < (setting.shortest ?? 0)) throw new Error(`Use at least ${setting.shortest} characters`)
       return setting.type === 'text' ? raw : raw.trim()
   }
 }

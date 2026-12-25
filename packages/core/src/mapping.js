@@ -66,15 +66,21 @@ export function createMapping(fields = {}) {
 /**
  * What to add to an index that exists. The type of an existing field can't be changed, so those
  * are left alone, except for the length limit, which can be.
+ * @throws {SettingsError} if a field is a value in one and has fields of its own in the other: no document would fit
  */
-export function missingFields(wanted, existing = {}) {
+export function missingFields(wanted, existing = {}, path = '') {
   const result = {}
   for (const [name, spec] of Object.entries(wanted)) {
     const old = existing[name]
+    const here = path + name
+    if (old && Boolean(spec.properties) !== Boolean(old.properties)) {
+      const kind = ({ type, properties }) => (properties ? 'an object' : `of type ${type}`)
+      throw new SettingsError(`The field ${here} is ${kind(old)} in the index, but has to be ${kind(spec)}. Reindex into a new index first.`)
+    }
     if (!old) {
       result[name] = spec
-    } else if (spec.properties && old.properties) {
-      const inner = missingFields(spec.properties, old.properties)
+    } else if (spec.properties) {
+      const inner = missingFields(spec.properties, old.properties, `${here}.`)
       if (Object.keys(inner).length) result[name] = { properties: inner }
     } else if (old.type === 'keyword' && spec.type === 'keyword' && !old.ignore_above) {
       result[name] = { ...old, ignore_above: KEYWORD_LIMIT }

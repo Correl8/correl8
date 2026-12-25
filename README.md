@@ -34,7 +34,7 @@ Adapters that no longer work are in the git history, at the tag `retired-adapter
 
 ## Start
 
-You need Node 22.13 or later and an Elasticsearch.
+You need Node 22.16 or later and an Elasticsearch.
 
 ```sh
 npm ci

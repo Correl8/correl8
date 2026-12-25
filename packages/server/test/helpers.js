@@ -12,7 +12,7 @@ process.env.TZ = 'Europe/Helsinki'
 export const PASSWORD = 'correct horse battery'
 const PASSWORD_HASH = await hashPassword(PASSWORD) // once: it is slow on purpose
 export const SECRETS = {
-  key: 'very-secret-key-1', clientSecret: 'client-secret-2', token: 'phone-token-3',
+  key: 'very-secret-key-1', clientSecret: 'client-secret-2', token: 'phone-token-3-long-enough',
   accessToken: 'access-token-4', refreshToken: 'refresh-token-5',
 }
 
@@ -30,6 +30,7 @@ export function createAdapters() {
       },
     }),
     defineAdapter({ id: 'plain', title: 'Plain', indices, import: noImport }),
+    defineAdapter({ id: 'windowed', title: 'Windowed', indices, window: { size: '1d', start: '30d' }, import: noImport }),
     defineAdapter({ id: 'calendar', title: 'Calendar', indices, schedule: '30 3 * * *', connection: { provider: 'fake', scopes: ['calendar'] }, import: noImport }),
     defineAdapter({ id: 'sheets', title: 'Sheets', indices, schedule: '0 5 * * *', connection: { provider: 'fake', scopes: ['sheets'] }, import: noImport }),
     defineAdapter({
@@ -84,7 +85,7 @@ export async function createWorld(t, { responses = [], url = 'http://correl8.exa
     const response = await new Promise((resolve, reject) => {
       const outgoing = http.request({
         host: '127.0.0.1', port, method, path, agent: false,
-        headers: { ...(text !== undefined && { 'content-type': 'application/json' }), ...(cookie && { cookie }), ...headers },
+        headers: { ...(text !== undefined && { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }), ...(cookie && { cookie }), ...headers },
       }, resolve)
       outgoing.on('error', reject)
       outgoing.end(text)

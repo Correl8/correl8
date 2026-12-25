@@ -85,7 +85,10 @@ function matches(doc, clause, id) {
     const { filter = [], must_not: not = [] } = clause.bool
     return filter.every((inner) => matches(doc, inner, id)) && !not.some((inner) => matches(doc, inner, id))
   }
-  if (clause.ids) return clause.ids.values.includes(id)
+  if (clause.ids) {
+    if (clause.ids.values.length > 10_000) throw new Error('Too many ids specified') // as Elasticsearch does
+    return clause.ids.values.includes(id)
+  }
   if (clause.terms) return Object.entries(clause.terms).every(([field, values]) => values.includes(at(doc, field)))
   if (clause.term) return Object.entries(clause.term).every(([field, value]) => at(doc, field) === value)
   return Object.entries(clause.range).every(([field, { gte, lt, lte }]) => {

@@ -6,7 +6,7 @@
 //   CORREL8_MAIL_TO          who gets a mail when an adapter stops working
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadAdapters, SettingsError, setup } from 'correl8'
+import { loadAdapters, RUN_TIME, SettingsError, setup } from 'correl8'
 import { createApp } from './app.js'
 import { createNotifier } from './notify.js'
 import { parseReceiverHosts } from './receivers.js'
@@ -14,6 +14,7 @@ import { createScheduler } from './scheduler.js'
 import { createWorker } from './worker.js'
 
 const ROOT = path.resolve(import.meta.dirname, '../..')
+const MARGIN = 5 * 60e3
 
 try {
   await serve()
@@ -31,7 +32,8 @@ async function serve() {
   const adapters = await loadAdapters(path.join(ROOT, 'adapters'))
   const receiverHosts = parseReceiverHosts(env.CORREL8_RECEIVER_HOSTS, adapters)
 
-  const worker = createWorker({ log })
+  // An import starts nothing new after RUN_TIME, but may finish what it has begun
+  const worker = createWorker({ log, timeLimit: (id) => RUN_TIME + adapters.get(id).limits.timeout + MARGIN })
   const notify = createNotifier({ store, connections, log, mailTo: env.CORREL8_MAIL_TO })
   const scheduler = createScheduler({ adapters, store, log, start: worker.start, notify })
   const app = createApp({ adapters, store, correl8, connections, log, url, scheduler, receiverHosts })
@@ -56,6 +58,7 @@ async function serve() {
     const closed = new Promise((resolve) => { server.close(resolve) }) // when the last request is answered
     await scheduler.stop()
     await worker.stop()
+    await connections.settled()
     setTimeout(() => server.closeAllConnections(), 5e3)
     await closed
     await correl8.close()

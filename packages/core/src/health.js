@@ -26,7 +26,9 @@ export function describeAdapter(adapter, { store, connections }, now = Date.now(
   const lastRun = recent[0]
   const finished = recent.find((run) => run.status !== 'running')
   const problem = missing(adapter, { store, connections })
-  const age = newestEvent ? now - newestEvent.getTime() : undefined
+  // Without any data, the waiting began with the first run
+  const since = newestEvent ?? store.firstRun(adapter.id)
+  const age = since ? now - since.getTime() : undefined
   const stale = adapter.limits.staleAfter !== null && age !== undefined && age > adapter.limits.staleAfter
 
   let health = 'ok'
@@ -41,7 +43,7 @@ export function describeAdapter(adapter, { store, connections }, now = Date.now(
     message = finished.error?.split('\n')[0] ?? 'The last run failed'
   } else if (stale) {
     health = 'stale'
-    message = `Nothing new for ${Math.floor(age / DAY)} days`
+    message = newestEvent ? `Nothing new for ${Math.floor(age / DAY)} days` : `Nothing has come in ${Math.floor(age / DAY)} days`
   }
 
   return {
@@ -66,6 +68,7 @@ function missing(adapter, { store, connections }) {
     const { provider, scopes } = adapter.connection
     const status = connections.status(provider, scopes)
     if (!status.configured) return `${status.title}: the client ID and secret are missing`
+    if (status.refused) return `${status.title} no longer accepts the sign-in. Connect it again.`
     return status.connected ? undefined : `Not connected to ${status.title}`
   } catch (error) {
     return describeError(error)

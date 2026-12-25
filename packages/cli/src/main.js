@@ -21,6 +21,7 @@ const USAGE = `Usage: correl8 <command>
   run <adapter>              import what is new
       --all                  go on until everything is imported, however long it takes
       --from, --to           import this period instead (YYYY-MM-DD, both days included)
+      --again                forget what has been read and begin from the beginning; for adapters without periods
   settings <adapter>         ask for the settings, or set them with --set name=value
   connect <adapter>          sign in to the service the adapter reads
   schedule <adapter> on|off  switch the scheduled import on or off
@@ -35,6 +36,7 @@ const USAGE = `Usage: correl8 <command>
 Exit codes: 0 done, 1 failed, 2 wrong usage or missing settings, 75 already running`
 
 const OPTIONS = {
+  again: { type: 'boolean' },
   all: { type: 'boolean' },
   from: { type: 'string' },
   to: { type: 'string' },
@@ -49,7 +51,7 @@ const OPTIONS = {
 const COMMANDS = {
   list: { run: list, options: [] },
   status: { run: status, options: [] },
-  run: { run: runImport, adapter: true, options: ['all', 'from', 'to', 'trigger'] },
+  run: { run: runImport, adapter: true, options: ['again', 'all', 'from', 'to', 'trigger'] },
   settings: { run: editSettings, adapter: true, options: ['set'] },
   connect: { run: connect, adapter: true, options: [] },
   schedule: { run: schedule, adapter: true, options: ['cron'], values: 1 },
@@ -87,6 +89,8 @@ export async function main(argv, io = {}) {
     if (error instanceof LockedError) return EXIT.locked
     return error instanceof UsageError || error instanceof SettingsError ? EXIT.usage : EXIT.failed
   } finally {
+    // A new token may be on its way, also when the import was stopped
+    await parts?.connections.settled()
     if (!io.parts) {
       await parts?.correl8.close()
       parts?.store.close()
@@ -139,14 +143,17 @@ async function runImport({ adapter, store, correl8, connections, log, values, si
   if (adapter.kind === 'receiver') throw new UsageError(`${adapter.title} sends its data to the web server: there is nothing to run`)
   if (values.to && !values.from) throw new UsageError('--to needs --from')
   if (values.all && values.from) throw new UsageError('Use either --all or --from')
+  if (values.from && !adapter.window) throw new UsageError(`${adapter.title} has no periods. To read everything again: correl8 run ${adapter.id} --again`)
+  if (values.again && adapter.window) throw new UsageError(`To read again: correl8 run ${adapter.id} --from YYYY-MM-DD`)
   const { gte: from, lt: to } = parsePeriod(values, UsageError)
   if (values.trigger && !['manual', 'schedule', 'web'].includes(values.trigger)) throw new UsageError(`Unknown trigger: ${values.trigger}`)
-  // Somebody who asks for a period waits for it. From the web server there is a limit.
-  const runTime = from && !values.trigger ? Infinity : undefined
+  // Somebody who asks for more than usual waits for it. From the web server there is a limit.
+  const runTime = (from || values.all || values.again) && !values.trigger ? Infinity : undefined
   let result
   do {
     result = await runAdapter({
-      adapter, store, correl8, connections, log, signal, from, to, trigger: values.trigger ?? 'manual', runTime, ...io.run,
+      adapter, store, correl8, connections, log, signal, from, to, again: Boolean(values.again && !result),
+      trigger: values.trigger ?? 'manual', runTime, ...io.run,
     })
     if (values.verbose) {
       out(`${adapter.title}: ${result.status}, ${result.indexed} documents, ${result.windows} periods${result.more ? ', more on the next run' : ''}`)
@@ -211,14 +218,19 @@ async function connect({ adapter, store, connections, values, ask, out }) {
   out('Connected.')
 }
 
-function schedule({ adapter, store, connections, values, positionals, out }) {
+async function schedule({ adapter, store, connections, values, positionals, out }) {
   const [state] = positionals
   if (!['on', 'off'].includes(state)) throw new UsageError('Say on or off')
   if (adapter.kind === 'receiver') throw new UsageError(`${adapter.title} has no schedule`)
   const cron = values.cron ?? store.schedule(adapter.id).cron ?? adapter.schedule
   if (state === 'on') {
     if (!cron) throw new UsageError('Choose when with --cron')
-    if (cron.trim().split(/\s+/).length !== 5) throw new UsageError(`Not a cron line: ${cron}`)
+    const { parseCron } = await import('../../server/scheduler.js')
+    try {
+      parseCron(cron)
+    } catch (error) {
+      throw new UsageError(`Not a cron line: ${cron}. ${error.message}`)
+    }
     const { health, message } = describeAdapter(adapter, { store, connections })
     if (health === 'unconfigured') throw new SettingsError(message)
   }
@@ -247,17 +259,21 @@ async function remove({ adapter, correl8, values, ask, out }) {
   for (const name of names) {
     if (await correl8.exists(name)) out(`${correl8.indexName(name)}: ${await correl8.deleteRange(name, { gte, lt })} deleted`)
   }
-  out(`The next import goes on from where it was. To read the period again: correl8 run ${adapter.id} --from ${values.from ?? '…'}`)
+  if (adapter.kind !== 'receiver') {
+    const again = adapter.window ? `--from ${values.from ?? 'YYYY-MM-DD'}${values.to ? ` --to ${values.to}` : ''}` : '--again'
+    out(`The next import goes on from where it was. To read this again: correl8 run ${adapter.id} ${again}`)
+  }
   return EXIT.ok
 }
 
 async function user({ store, positionals, ask, out }) {
   const [name] = positionals
   if (!name) throw new UsageError('Which name?')
-  const password = await ask('Password (at least 12 characters): ', { hidden: true })
-  if (password.length < 12) throw new UsageError('That password is too short')
+  const { hashPassword, LONGEST_PASSWORD, SHORTEST_PASSWORD } = await import('../../server/auth.js')
+  const password = await ask(`Password (at least ${SHORTEST_PASSWORD} characters): `, { hidden: true })
+  if (password.length < SHORTEST_PASSWORD) throw new UsageError('That password is too short')
+  if (password.length > LONGEST_PASSWORD) throw new UsageError('That password is too long')
   if (await ask('Again: ', { hidden: true }) !== password) throw new UsageError("They weren't the same")
-  const { hashPassword } = await import('../../server/auth.js')
   const isNew = !store.userByName(name)
   const { id } = store.saveUser({ name, password: await hashPassword(password) })
   store.deleteSessions(id)

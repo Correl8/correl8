@@ -14,12 +14,14 @@ export class BulkError extends Error {
   }
 }
 
-/** The source answered with an error status. The message never contains the query string. */
+/** The source answered with an error status. The message never contains the query string, or ids in the path. */
 export class HttpError extends Error {
   constructor(status, url, body = '') {
     const { origin, pathname } = new URL(url)
     const reason = reasonOf(body)
-    super(`${status} from ${origin}${pathname}${reason ? `: ${reason}` : ''}`)
+    // The id of a calendar is somebody's email address, and the id of a sheet is half of what it takes to open it
+    const place = pathname.split('/').map((part) => (/^[\w.-]{0,24}$/.test(part) ? part : '…')).join('/')
+    super(`${status} from ${origin}${place}${reason ? `: ${reason}` : ''}`)
     this.name = 'HttpError'
     this.status = status
     this.body = body

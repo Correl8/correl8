@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createHttp, defineAdapter, HttpError, parseSettings } from '../src/index.js'
+import { createHttp, defineAdapter, HttpError, Logger, parseSettings } from '../src/index.js'
 import { fakeFetch } from '../src/testkit.js'
 
 const URL_ = 'https://api.example.com/data?key=secret'
@@ -48,6 +48,21 @@ test("the source's own explanation is shown, but nothing else of its answer", as
   assert.equal((await messageOf({ message: 'x'.repeat(5000) })).length, start.length + 2 + 200)
 })
 
+test('ids in a path are not shown: they can be email addresses', async () => {
+  const url = 'https://api.example.com/v3/calendars/me%40mail.example/events/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
+  const source = fakeFetch([{ url, status: 404, body: '' }])
+  await assert.rejects(createHttp({ fetch: source.fetch }).json(url), { message: '404 from https://api.example.com/v3/calendars/…/events/…' })
+})
+
+test('the log hides a secret address in every form that errors show it in', () => {
+  const lines = []
+  const log = new Logger({ write: (_, line) => lines.push(line) })
+  log.hide('https://me:pass%2Bword@api.example.com/private/page?key=12', 'https://api.example.com/')
+  log.error('404 from https://api.example.com/private/page', 'pass+word', 'pass%2Bword', 'https://api.example.com/other')
+  assert.deepEqual(lines, ['404 from [hidden] [hidden] [hidden] [hidden]other'])
+  log.hide('https://me:100%zz@api.example.com/another')
+})
+
 test('a login in the address goes into a header, and never into an error', async () => {
   const address = 'https://me:p%40ss@api.example.com/data?a=1'
   const source = fakeFetch([{ url: 'https://api.example.com/data?a=1', body: { ok: 1 }, times: 1 }, { url: 'https://api.example.com/data?a=1', status: 401, body: {} }])
@@ -76,9 +91,9 @@ test('a source that hangs is given up, and an abort ends the waiting', async () 
   clearTimeout(keepAlive)
 })
 
-test('something that isn\'t JSON is an error', async () => {
-  const source = fakeFetch([{ url: URL_, body: '<html>' }])
-  await assert.rejects(createHttp({ fetch: source.fetch }).json(URL_), /didn't answer with JSON/)
+test('something that isn\'t JSON is an error that doesn\'t quote it', async () => {
+  const source = fakeFetch([{ url: URL_, body: 'private words' }])
+  await assert.rejects(createHttp({ fetch: source.fetch }).json(URL_), (e) => /didn't answer with JSON/.test(e.message) && !e.cause)
 })
 
 test('defineAdapter says what is wrong', () => {

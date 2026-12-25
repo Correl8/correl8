@@ -21,6 +21,7 @@ export class Connections {
   #redirectUri
   #http
   #log
+  #pending = new Set()
 
   /**
    * @param {object} options
@@ -58,7 +59,7 @@ export class Connections {
     return { clientId, clientSecret }
   }
 
-  /** @returns {{title: string, configured: boolean, connected: boolean, scopes: string[]}} */
+  /** @returns {{title: string, configured: boolean, connected: boolean, refused: boolean, scopes: string[]}} */
   status(id, wanted = []) {
     const { title } = this.#provider(id)
     const { clientId, clientSecret } = this.#store.settings(ownerOf(id))
@@ -66,7 +67,8 @@ export class Connections {
     return {
       title,
       configured: Boolean(clientId && clientSecret),
-      connected: Boolean(tokens?.refreshToken || tokens?.accessToken) && !missingScopes(tokens, wanted).length,
+      connected: Boolean(tokens?.refreshToken || tokens?.accessToken) && !tokens.refused && !missingScopes(tokens, wanted).length,
+      refused: Boolean(tokens?.refused), // the provider has withdrawn it
       scopes: tokens?.scopes ?? [],
     }
   }
@@ -94,7 +96,11 @@ export class Connections {
    * Finishes a sign-in with the address the provider sent the browser to.
    * @returns {Promise<{provider: string, returnTo?: string}>}
    */
-  async handleCallback(address) {
+  handleCallback(address) {
+    return this.#track(this.#finishSignin(address))
+  }
+
+  async #finishSignin(address) {
     const params = new URL(address, this.#redirectUri).searchParams
     const signin = this.#store.takeSignin(params.get('state') ?? '')
     if (!signin) throw new ConnectError('This sign-in is unknown or too old. Start it again.')
@@ -107,7 +113,8 @@ export class Connections {
     const tokens = await this.#requestTokens(signin.provider, {
       grant_type: 'authorization_code', code, redirect_uri: this.#redirectUri,
     })
-    this.#store.saveTokens(signin.provider, { scopes: signin.scopes, ...tokens })
+    // A refresh of the old sign-in may be under way, and would write over this one when it ends
+    await this.#locked(signin.provider, () => this.#store.saveTokens(signin.provider, { scopes: signin.scopes, ...tokens }))
     return { provider: signin.provider, returnTo: signin.returnTo }
   }
 
@@ -117,9 +124,33 @@ export class Connections {
     return refuses ? refuses(status, body) : status === 401
   }
 
-  disconnect(id) {
+  async disconnect(id) {
     this.#provider(id)
-    this.#store.deleteTokens(id)
+    await this.#locked(id, () => this.#store.deleteTokens(id))
+  }
+
+  /**
+   * Resolves when no tokens are on their way. Wait for this before closing the store: many providers give a
+   * refresh token that works once, so a new one that can't be saved means signing in again.
+   */
+  async settled() {
+    while (this.#pending.size) await Promise.allSettled(this.#pending)
+  }
+
+  #track(promise) {
+    this.#pending.add(promise)
+    const done = () => this.#pending.delete(promise)
+    promise.then(done, done)
+    return promise
+  }
+
+  async #locked(id, work, options) {
+    const lock = await this.#store.waitForLock(`refresh/${id}`, REFRESH_LOCK_TTL, options)
+    try {
+      return await work()
+    } finally {
+      lock.release()
+    }
   }
 
   /**
@@ -144,18 +175,22 @@ export class Connections {
     const first = usable()
     if (first.fresh) return first.tokens.accessToken
 
-    const lock = await this.#store.waitForLock(`refresh/${id}`, REFRESH_LOCK_TTL, { signal })
-    try {
+    return this.#track(this.#locked(id, async () => {
       const { tokens, fresh } = usable() // somebody else may have refreshed it while we waited
       if (fresh) return tokens.accessToken
       if (!tokens.refreshToken) throw new ConnectError(`The sign-in to ${title} has expired. Connect it again.`)
-      const renewed = await this.#requestTokens(id, { grant_type: 'refresh_token', refresh_token: tokens.refreshToken })
+      let renewed
+      try {
+        renewed = await this.#requestTokens(id, { grant_type: 'refresh_token', refresh_token: tokens.refreshToken })
+      } catch (error) {
+        // Shown to the user until the next sign-in, or until it works after all
+        if (error instanceof ConnectError) this.#store.saveTokens(id, { ...tokens, refused: true })
+        throw error
+      }
       // Saved before anybody uses it: the old refresh token may already be dead.
-      this.#store.saveTokens(id, { ...tokens, ...renewed })
+      this.#store.saveTokens(id, { ...tokens, ...renewed, refused: undefined })
       return renewed.accessToken
-    } finally {
-      lock.release()
-    }
+    }, { signal }))
   }
 
   async #requestTokens(id, grant) {

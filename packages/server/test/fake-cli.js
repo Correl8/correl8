@@ -10,4 +10,4 @@ if (id === 'fails') {
 }
 if (id === 'busy') process.exitCode = 75
 if (id === 'crashes') process.kill(process.pid, 'SIGKILL')
-if (id === 'slow' || id === 'stubborn') setInterval(() => {}, 1000)
+if (['slow', 'stubborn', 'patient'].includes(id)) setInterval(() => {}, 1000)
