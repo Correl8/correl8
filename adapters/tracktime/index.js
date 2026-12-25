@@ -1,10 +1,10 @@
 const dayjs = require('dayjs')
-const duration = require('dayjs/plugin/duration')
-dayjs.extend(duration)
+const dayOfYear = require('dayjs/plugin/dayOfYear')
+dayjs.extend(dayOfYear)
 const weekOfYear = require('dayjs/plugin/weekOfYear')
 dayjs.extend(weekOfYear)
 
-const MAX_DAYS = 31
+const MAX_DAYS = 180
 const MS_IN_DAY = 24 * 60 * 60 * 1000
 let apiUrl
 const acts = {
@@ -124,6 +124,8 @@ adapter.types = [
         "dataset": "keyword",
         "duration": "long",
         "end": "date",
+        "ingested": "date",
+        "kind": "keyword",
         "module": "keyword",
         "original": "keyword",
         "start": "date",
@@ -144,8 +146,8 @@ adapter.types = [
         }
       },
       "time_slice": {
-        "start_hour": 'integer',
-        "id": 'integer',
+        "start_hour": 'long',
+        "id": 'long',
         "name": 'keyword',
       },
       "hetus": {
@@ -260,8 +262,10 @@ adapter.importData = async (c8, conf, opts) => {
           "event": {
             "created": new Date(),
             "dataset": "tracktime.hetus",
-            "duration": dayjs.duration(et.diff(st)).as('ms') * 1E6, // ms to ns
+            "duration": et.diff(st) * 1E6, // ms to ns
             "end": et.format(),
+            "ingested": new Date(),
+            "kind": "event",
             "module": "tracktime",
             "original": JSON.stringify(entry),
             "start": st.format(),
@@ -309,7 +313,7 @@ adapter.importData = async (c8, conf, opts) => {
               "name": t.format('MMMM'),
             },
             "week_number": t.week(),
-            "day_of_year": t.format('DDD'),
+            "day_of_year": t.dayOfYear(),
             "day_of_month": t.format('D'),
             "day_of_week": {
               "number": t.format('d'),
