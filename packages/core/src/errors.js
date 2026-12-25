@@ -18,11 +18,25 @@ export class BulkError extends Error {
 export class HttpError extends Error {
   constructor(status, url, body = '') {
     const { origin, pathname } = new URL(url)
-    super(`${status} from ${origin}${pathname}`)
+    const reason = reasonOf(body)
+    super(`${status} from ${origin}${pathname}${reason ? `: ${reason}` : ''}`)
     this.name = 'HttpError'
     this.status = status
     this.body = body
   }
+}
+
+/** What the source itself says is wrong, if it says so in one of the usual ways. Nothing else of the answer. */
+function reasonOf(body) {
+  let answer
+  try {
+    answer = JSON.parse(body)
+  } catch {
+    return undefined
+  }
+  const { error, errors, error_description, message, detail } = answer ?? {}
+  const text = [error?.message, error_description, message, detail, errors?.[0]?.message, error].find((x) => x && typeof x === 'string')
+  return text?.replace(/\s+/g, ' ').replace(/\?\S*=\S*/g, '?…').slice(0, 200) // no query strings
 }
 
 /** Settings are missing or wrong. Trying again doesn't help before somebody changes them. */

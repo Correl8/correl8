@@ -114,8 +114,13 @@ async function runStream(options) {
   const manual = Boolean(options.from)
   const end = Math.min(options.to?.getTime() ?? Infinity, now())
   let position = (options.from ?? saved.cursor ?? await firstCursor(options)).getTime()
-  if (saved.cursor === undefined && !manual) log.info(`Starting from ${new Date(position).toISOString()}`)
   if (position > now() + FUTURE_TOLERANCE) position = now()
+  if (saved.cursor === undefined && !manual) {
+    log.info(`Starting from ${new Date(position).toISOString()}`)
+    // Remembered before the import: if only a part of the first window is stored, the newest document
+    // would otherwise be the next starting point, and what was refused would never be tried again.
+    store.saveProgress(adapter.id, stream.key, { cursor: new Date(position) })
+  }
 
   for (let count = 0; position < end || count === 0; count++) {
     if (!manual && count >= window.perRun) return false

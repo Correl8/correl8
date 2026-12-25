@@ -40,6 +40,22 @@ test('the first run goes on from the newest stored document, ignoring the future
   assert.deepEqual(calls.map((c) => c.from), [ago(4)])
 })
 
+test('a first window that is stored only partly is read again from its beginning', async () => {
+  let broken = true
+  const { adapter, calls } = demo({
+    async import(ctx) {
+      calls.push(ctx.from)
+      await ctx.index('demo', [{ id: 'later', start: ago(21), data: { demo: { n: 1 } } }])
+      if (broken) throw new Error('an earlier one was refused')
+    },
+  })
+  const { world, status } = await testRun(adapter, { now: NOW })
+  assert.equal(status, 'failed')
+  broken = false
+  await testRun(adapter, { now: NOW, world })
+  assert.deepEqual(calls, [ago(30), ago(30), ago(20), ago(10)]) // not from ago(21), the newest document
+})
+
 test('500 days without data are passed', async () => {
   const { adapter } = demo({ window: { size: '1d', overlap: '1d' } })
   let run = await testRun(adapter, { now: NOW, cursor: ago(500) })
@@ -87,7 +103,7 @@ test('one stream fails, the others go on', async () => {
   assert.equal(run.status, 'partial')
   assert.deepEqual(run.errors.map((e) => e.stream), ['b'])
   assert.deepEqual(cursorOf(run, 'a'), ago(0))
-  assert.equal(cursorOf(run, 'b'), undefined)
+  assert.deepEqual(cursorOf(run, 'b'), ago(30)) // where it began, not where it should have come to
   assert.deepEqual(cursorOf(run, 'c'), ago(0))
   assert.ok(run.log.some((line) => line === 'error Bee: broken'))
 })

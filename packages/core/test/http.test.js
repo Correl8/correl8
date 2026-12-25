@@ -34,6 +34,20 @@ test('other errors are not repeated, and their message has no query string', asy
   assert.equal(source.requests.length, 1)
 })
 
+test("the source's own explanation is shown, but nothing else of its answer", async () => {
+  const messageOf = async (body) => {
+    const source = fakeFetch([{ url: URL_, status: 403, body }])
+    return createHttp({ fetch: source.fetch }).json(URL_).then(assert.fail, (error) => error.message)
+  }
+  const start = '403 from https://api.example.com/data'
+  assert.equal(await messageOf({ error: { code: 403, message: 'Insufficient scopes' }, data: 'private' }), `${start}: Insufficient scopes`)
+  assert.equal(await messageOf({ error: 'invalid_grant', error_description: 'Token expired' }), `${start}: Token expired`)
+  assert.equal(await messageOf({ error: 'denied' }), `${start}: denied`)
+  assert.equal(await messageOf({ detail: 'See https://x.example/help?token=abc for\nmore' }), `${start}: See https://x.example/help?… for more`)
+  for (const body of [{ weight: 80 }, [1], null, { error: 5 }, { error: { message: { deep: 1 } } }]) assert.equal(await messageOf(body), start)
+  assert.equal((await messageOf({ message: 'x'.repeat(5000) })).length, start.length + 2 + 200)
+})
+
 test('a login in the address goes into a header, and never into an error', async () => {
   const address = 'https://me:p%40ss@api.example.com/data?a=1'
   const source = fakeFetch([{ url: 'https://api.example.com/data?a=1', body: { ok: 1 }, times: 1 }, { url: 'https://api.example.com/data?a=1', status: 401, body: {} }])

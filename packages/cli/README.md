@@ -1,22 +1,6 @@
-Command Line Interface for Correl8.me
-=====================================
+# correl8-cli
 
-A CLI Interface to run Correl8 adapters.
+The command line of [Correl8](../../README.md). `correl8 --help` tells all commands.
 
-Usage
------
-
-Install this package:
-
-    npm install correl8-cgi
-
-Install the adapters you want, e.g.
-
-    npm install correl8-nordpool-adapter
-
-Run app.js with the `--adapter` flag specifying the adapter. For example,
-
-    node app.js --adapter correl8-nordpool-adapter --configure
-    node app.js --adapter correl8-nordpool-adapter --initialize
-    node app.js --adapter correl8-nordpool-adapter --from 2014-01-01
-    node app.js --adapter correl8-nordpool-adapter
+Exit codes: 0 done, 1 failed, 2 wrong usage or missing settings, 75 already running. An import that goes
+well prints nothing, so it can also be run from cron or systemd.
