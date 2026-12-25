@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Correl8</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip" id="skip" href="#/">Skip to the content</a>
+  <header class="top" id="top" hidden>
+    <a class="brand" href="#/">Correl8</a>
+    <nav aria-label="Pages">
+      <a href="#/" data-page="overview">Overview</a>
+      <a href="#/connections" data-page="connections">Connections</a>
+      <a href="#/account" data-page="account">Account</a>
+    </nav>
+  </header>
+  <p class="offline" id="offline" role="status"></p>
+  <main id="page" hidden></main>
+  <main id="signin" hidden></main>
+  <div class="messages">
+    <div id="news" role="status"></div>
+    <div id="alerts" role="alert"></div>
+  </div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <noscript><p class="noscript">Correl8 needs JavaScript in the browser.</p></noscript>
+</body>
+</html>
