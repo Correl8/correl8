@@ -267,7 +267,7 @@ endpoints['oura-sleep-time'] = {
   }
 }
 endpoints['oura-tag'] = {
-  sleepTime: {
+  tag: {
     "id": "keyword",
     "day": "keyword",
     "text": "keyword",
@@ -280,49 +280,67 @@ const splitFields = {
   'class_5_min': {
     'oura-activity-class': {
       "activity": {
-        "id": "long",
-        "name": "keyword"
+        "class": {
+          "id": "long",
+          "name": "keyword"  
+        }
       }
     }
   },
   'met': {
     'oura-activity-met': {
-       "met": "float"
+      "activity": {
+        "met": {
+          "average": "float"
+        }
+      }
     }
   },
   'heart_rate': {
     'oura-hr': {
-      "heart_rate": "float"
+      "heart_rate": {
+        "average": "float"
+      }
     }
   },
   'heart_rate_variability': {
     'oura-heart-rate-variability': {
-      "heart_rate_variability": "float"
+      "heart_rate_variability": {
+        "average": "float"
+      }
     }
   },
   'hrv': {
     'oura-hrv': {
-      "hrv": "float"
+      "hrv": {
+        "average": "float"
+      }
     }
   },
   'motion_count': {
     'oura-motion-count': {
-      "motion_count": "float"
+      "activity": {
+        "motion_count": "float"
+      }
     }
   },
   'movement_30_sec': {
     'oura-movement-type': {
-      "movement": {
-        "id": "long",
-        "name": "keyword"
+      "sleep": {
+        "movement": {
+          "id": "long",
+          "name": "keyword"
+        }
       }
     }
   },
   'sleep_phase_5_min': {
     'oura-sleep-phase': {
-      "sleep_phase": {
-        "id": "long",
-        "name": "keyword"
+      "sleep": {
+        "phase": { 
+          "id": "long",
+          "name": "keyword"
+        }
       }
     }
   }
@@ -351,7 +369,7 @@ for (const key in splitFields) {
     fields: Object.assign(
       {},
       fieldsTemplate,
-      splitFields[key]
+      splitFields[key][index]
     )
   }
   mapping.fields.event.sequence = 'long'
@@ -429,6 +447,7 @@ adapter.importData = async function(c8, conf, opts) {
 
   const messages = []
   for (index in endpoints) {
+    if (index == 'oura-rest-mode-period') { continue }
     const endpoint = Object.keys(endpoints[index])[0]
     if (client[endpoint]) {
       try {
@@ -483,15 +502,21 @@ adapter.importData = async function(c8, conf, opts) {
           }
           else if (item.start_time) {
             start = dayjs(item.start_time);
-            end = dayjs(item.end_time);
+            if (item.end_time) {
+              end = dayjs(item.end_time);
+            }
           }
-          else if (item.timestamp) {
+          else if (item.day && item.timestamp) {
             start = dayjs(item.timestamp);
             end = dayjs(start).add(1, 'days').subtract(1, 'seconds');
           }
           else if (item.day) {
             start = dayjs(item.day);
             end = useSlice = false
+          }
+          else if (item.timestamp) {
+            start = dayjs(item.timestamp);
+            end = false
           }
           const data = ecsMeta(start, end, useSlice, 'oura', `oura.${endpoint.toLowerCase()}`, item)
           if (item['met']) {
@@ -575,7 +600,9 @@ function parseInterval(c8, endpoint, key, object, index, bulk) {
     const data = ecsMeta(start, end, true, 'oura', `oura.${endpoint.toLowerCase()}.${key}`, item)
     data.event.kind = 'metric'
     data.event.sequence = i++
-    data[key] = item
+    data[key] = {
+      "average": item
+    }
     bulk.push({index: {_index: c8.type(index)._index, _id: start.valueOf()}});
     bulk.push(data);
     start = end
@@ -585,14 +612,16 @@ function parseInterval(c8, endpoint, key, object, index, bulk) {
 function parseActivityClass(c8, values, ts, index, bulk) {
   let start = dayjs(ts.valueOf())
   let i = 0
-  for (const ac of values.split('')) {
+  for (const item of values.split('')) {
     let end = start.add(5, 'm')
-    const data = ecsMeta(start, end, true, 'oura', 'oura.activity.class', ac)
+    const data = ecsMeta(start, end, true, 'oura', 'oura.activity.class', item)
     data.event.kind = 'state'
     data.event.sequence = i++
     data.activity = {
-      id: item,
-      name: activityClasses[ac]
+      class: {
+        id: item,
+        name: activityClasses[item]  
+      }
     }
     bulk.push({index: {_index: c8.type(index)._index, _id: start.valueOf()}});
     bulk.push(data);
@@ -608,9 +637,11 @@ function parseMovement(c8, values, ts, index, bulk) {
     const data = ecsMeta(start, end, true, 'oura', 'oura.sleep.movement', item)
     data.event.kind = 'state'
     data.event.sequence = i++
-    data.movement = {
-      id: item,
-      name: movementClasses[item]
+    data.sleep = {
+      movement: {
+        id: item,
+        name: movementClasses[item]
+      }
     }
     bulk.push({index: {_index: c8.type(index)._index, _id: start.valueOf()}});
     bulk.push(data);
@@ -626,9 +657,11 @@ function parseSleep(c8, values, ts, index, bulk) {
     const data = ecsMeta(start, end, true, 'oura', 'oura.sleep.phase', item)
     data.event.kind = 'state'
     data.event.sequence = i++
-    data.movement = {
-      id: item,
-      name: sleepStates[item]
+    data.sleep = {
+      phase: {
+        id: item,
+        name: sleepStates[item]
+      }
     }
     bulk.push({index: {_index: c8.type(index)._index, _id: start.valueOf()}});
     bulk.push(data);
@@ -668,8 +701,8 @@ function ecsMeta(start, end, useSlice, module, dataset, original) {
     },
   }
   if (end) {
-    data.event.duration = end.diff(start) * 1E6 // dayjs diff is milliseconds, want nanos
     data.event.end = end.format()
+    data.event.duration = end.diff(start) * 1E6 // dayjs diff is milliseconds, want nanos
   }
   if (useSlice) {
     const startHour = start.format('H')
