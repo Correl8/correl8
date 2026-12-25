@@ -34,7 +34,7 @@ previous=$(basename "$(readlink "$APP/current" 2>/dev/null || true)")
 
 if [ "${1:-}" = --back ]; then
   # by the time of deployment
-  target=$(as_owner ls -1t "$APP/releases" | grep -A1 -Fx "$previous" | tail -1)
+  target=$(as_owner ls -1t "$APP/releases" 2>/dev/null | grep -A1 -Fx -- "$previous" | tail -1 || true)
   [ -n "$target" ] && [ "$target" != "$previous" ] || { echo "There is no earlier release"; exit 1; }
   use "$target"
   answers || { echo "$target doesn't answer either: see pm2 logs correl8"; exit 1; }
