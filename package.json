@@ -1,8 +1,11 @@
 {
   "name": "correl8",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Correl8 Node Library",
   "main": "correl8.js",
+  "files": [
+    "correl8.js"
+  ],
   "dependencies": {
     "@elastic/elasticsearch": "^9.6.1",
     "dayjs": "^1.11.23"
@@ -12,13 +15,14 @@
   },
   "devDependencies": {},
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "prepublishOnly": "npm test"
   },
   "author": "Samuel Rinnetmäki <samuel@iki.fi>",
   "license": "ISC",
   "repository": {
     "type": "git",
-    "url": "git@github.com:correl8/correl8.git"
+    "url": "git+https://github.com/correl8/correl8.git"
   },
   "keywords": [
     "lifelogging",
