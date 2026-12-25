@@ -22,20 +22,10 @@ const basename = config.basename + '-smoketest-' + Date.now();
 const index = basename + '-data';
 const configIndex = index + '-config';
 
-const REFRESH = 'indices:admin/refresh'; // optional
-const REQUIRED = [
-  'indices:admin/create',
-  'indices:admin/delete',
-  'indices:admin/get',
-  'indices:admin/mapping/put',
-  'indices:admin/mappings/get',
-  'indices:data/read/get',
-  'indices:data/read/search',
-  'indices:data/write/bulk',
-  'indices:data/write/delete',
-  'indices:data/write/index',
-  'indices:data/write/update',
-];
+// Named privileges: Elasticsearch reports raw action names such as
+// indices:admin/create as missing even if a named privilege includes them.
+const REFRESH = 'maintenance'; // optional
+const REQUIRED = ['create_index', 'delete_index', 'view_index_metadata', 'read', 'write'];
 
 const main = async () => {
   // separate client for checking what the library really did
