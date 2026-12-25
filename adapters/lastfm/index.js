@@ -1,150 +1,96 @@
-const LastfmAPI = require('lastfmapi');
+// Last.fm: tracks listened to. https://www.last.fm/api/show/user.getRecentTracks
+import crypto from 'node:crypto'
+import { defineAdapter, HttpError } from 'correl8'
+import dayjs from 'dayjs'
 
-const MS_IN_DAY = 24 * 60 * 60 * 1000;
-const MAX_DAYS = 365;
+const API = 'https://ws.audioscrobbler.com/2.0/'
+const PER_PAGE = 200 // the most it gives
+const TEMPORARY = new Set([11, 16, 29]) // offline, try again, too many requests
+const LONGEST_ID = 512 // bytes, in Elasticsearch
 
-const adapter = {};
-
-adapter.sensorName = 'lastfm';
-
-adapter.types = [
-  {
-    name: 'lastfm-recent',
-    fields: {
-      'timestamp': 'date',
-      'name': 'string', // text?
-      'artist': {
-        '#text': 'string',
-      },
-      'album': {
-        '#text': 'string',
-      }
-    }
+/**
+ * The id has the #text of the artist. The extended form of the answer has a name instead, which gives
+ * "undefined" in the id. That is kept: a nicer id would store the same track twice.
+ */
+export function toEvent(track) {
+  const { uts } = track.date
+  let id = `${uts}${track.artist['#text']}${track.name}`
+  if (Buffer.byteLength(id) > LONGEST_ID) id = `${uts}-${crypto.createHash('sha256').update(id).digest('hex')}`
+  return {
+    id,
+    start: dayjs(uts * 1000),
+    original: track,
+    data: { ...track, timestamp: uts * 1000 },
   }
-];
+}
 
-adapter.promptProps = {
-  properties: {
+export default defineAdapter({
+  id: 'lastfm',
+  title: 'Last.fm',
+  description: 'Music listened to',
+  settings: {
     clientId: {
-      description: 'Enter your Last.fm API key'.magenta
+      label: 'API key', secret: true, required: true,
+      help: 'Create one at https://www.last.fm/api/account/create',
     },
-    clientSecret: {
-      description: 'Enter your Last.fm API shared secret'.magenta
+    username: { label: 'Username', required: true },
+  },
+  indices: {
+    'lastfm-recent': {
+      timestamp: 'date',
+      name: 'keyword',
+      artist: { '#text': 'keyword', name: 'keyword' },
+      album: { '#text': 'keyword' },
     },
-    username: {
-      description: 'Enter your Last.fm username (Registered To)'.magenta
+  },
+  // Last.fm accepts what a player sends up to two weeks late. It began in 2002.
+  window: { size: '90d', overlap: '14d', start: '2002-01-01' },
+  // documents from before have no @timestamp
+  resume: () => ({ index: 'lastfm-recent', field: 'timestamp' }),
+  schedule: '50 * * * *',
+  timeout: '15m',
+
+  async import(ctx) {
+    let pages = 1
+    for (let page = 1; page <= pages; page++) {
+      const { recenttracks } = await call(ctx, {
+        method: 'user.getrecenttracks',
+        user: ctx.settings.username,
+        from: Math.floor(ctx.from / 1000) - 1, // it gives what is after this
+        to: Math.ceil(ctx.to / 1000),
+        limit: PER_PAGE,
+        // Written like this from the beginning. The answer is stored as it is, so don't change what is asked.
+        extended: true,
+        page,
+      })
+      if (!recenttracks) throw new Error('Last.fm: no tracks in the answer')
+      pages = Number(recenttracks['@attr']?.totalPages) || 1
+      const tracks = [recenttracks.track ?? []].flat() // a single one comes without a list
+      // The one that is playing now has no date. It comes again when it has been listened to.
+      await ctx.index('lastfm-recent', tracks.filter((track) => track.date?.uts).map(toEvent))
     }
-  }
-};
+  },
+})
 
-adapter.storeConfig = async (c8, conf) => {
-  await c8.config(conf)
-  console.log('Configuration stored.')
+async function call(ctx, query) {
+  const url = `${API}?${new URLSearchParams({ ...query, api_key: ctx.settings.clientId, format: 'json' })}`
+  // Errors are explained in the answer, whose status may be anything, also 200.
+  const answer = await ctx.json(url).catch((error) => {
+    const explained = error instanceof HttpError && parse(error.body)
+    if (explained?.error) return explained
+    throw error
+  })
+  if (answer?.error) {
+    const later = TEMPORARY.has(Number(answer.error)) ? ', will go on next time' : ''
+    throw new Error(`Last.fm: ${answer.message} (error ${answer.error})${later}`)
+  }
+  return answer ?? {}
 }
 
-adapter.importData = async (c8, conf, opts) => {
-  console.log('Getting first date...');
-  const lfm = new LastfmAPI({
-    'api_key' : conf.clientId,
-    'secret' : conf.clientSecret
-  });
-  let firstDate, lastDate;
-  const response = await c8.type(adapter.types[0].name).search({
-    _source: ['timestamp'],
-    size: 1,
-    sort: [{'timestamp': 'desc'}],
-  });
-  const resp = c8.trimResults(response);
-  firstDate = new Date();
-  lastDate = opts.lastDate || new Date();;
-  if (opts.firstDate) {
-    firstDate = new Date(opts.firstDate);
-    console.log('Setting first time to ' + firstDate);
+function parse(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
   }
-  else if (resp && resp.timestamp) {
-    var d = new Date(resp.timestamp);
-    firstDate.setTime(d.getTime() + 1);
-    console.log('Setting first time to ' + firstDate);
-  }
-  else {
-    firstDate.setTime(firstDate.getTime() - MS_IN_DAY);
-    console.warn('No previously indexed data, setting first time to ' + firstDate);
-  }
-  if (lastDate.getTime() >= (firstDate.getTime() + (MS_IN_DAY * MAX_DAYS))) {
-    lastDate = new Date();
-    lastDate.setTime(firstDate.getTime() + (MS_IN_DAY * MAX_DAYS) - 1000);
-    console.warn('Max time range ' + MAX_DAYS + ' days, setting end time to ' + lastDate);
-  }
-  var params = {
-    limit: 200,
-    user: conf.username,
-    from: parseInt(firstDate.getTime()/1000),
-    to: parseInt(lastDate.getTime()/1000),
-    extended: true,
-    page: 1
-  };
-  // console.log(JSON.stringify(params));
-  return await getRecent(c8, lfm, params);
 }
-
-getRecent = async (c8, lfm, params) => {
-  return new Promise(function (fulfill, reject){
-    var subPromises = []
-    lfm.user.getRecentTracks(params, function(err, recentTracks) {
-      if (err) {
-        console.trace(err);
-      }
-      // console.log(recentTracks.track.length + ' tracks');
-      // console.log(recentTracks);
-      var bulk = [];
-      if (params.page < recentTracks['@attr'].totalPages) {
-        params.page++;
-        const p = getRecent(c8, lfm, params);
-        subPromises.push(p);
-        console.log(params.page, subPromises.length)
-      }
-      if (!recentTracks || !recentTracks.track || !recentTracks.track.length) {
-        fulfill('No recent tracks.');
-      }
-      for (var i=0; i<recentTracks.track.length; i++) {
-        var track = recentTracks.track[i];
-        track.timestamp = track.date.uts * 1000;
-        // console.log(JSON.stringify(track));
-        var id = track.date.uts + track.artist['#text'] + track.name;
-        bulk.push({index: {_index: c8._index, _type: c8._type, _id: id}});
-        bulk.push(track);
-      }
-      // console.log(JSON.stringify(bulk, null, 2));
-      if (bulk.length > 0) {
-        c8.bulk(bulk).then(function(result) {
-          if (result.errors) {
-            const messages = [];
-            for (var i=0; i<result.items.length; i++) {
-              if (result.items[i].index.error) {
-                messages.push(i + ': ' + result.items[i].index.error.reason);
-              }
-            }
-            reject(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
-          }
-          const results = ['Indexed ' + params.page + ', ' + result.items.length + ' documents in ' + result.took + ' ms.'];
-          console.log(params.page + ', last: ' + subPromises.length);
-          if (subPromises.length > 0) {
-            Promise.all(subPromises).then((subResults) => {
-              console.log('got ' + subResults.length + ' subresults: ', ...subResults)
-              results.push(...subResults);
-            });
-          }
-          fulfill(results.join('\n'));
-        }).catch(function(error) {
-          reject(error);
-          bulk = null;
-        });
-      }
-      else {
-        fulfill('No data available');
-      }
-    });
-  });
-}
-
-module.exports = adapter;
