@@ -5,11 +5,22 @@ const url = require('url');
 const rp = require('request-promise');
 const { v4: uuidv4 } = require('uuid');
 
-const MAX_DAYS = 7;
+const MAX_DAYS = 1;
 const MS_IN_DAY = 24 * 60 * 60 * 1000;
 const FIFE_MINUTES_IN_NANOS = 5 * 60 * 1000 * 1E6;
 
 const states = ['awake', 'light', 'deep', 'REM'];
+const dataFields = {
+  hr: 'hr',
+  rr: 'rr',
+  snoring: 'snoring',
+  sdnn_1: 'sdnn1',
+  rmssd: 'rmssd',
+  mvt_score: 'movementScore',
+  chest_movement_rate: 'chestMovementRate',
+  withings_index: 'withingsIndex',
+  breathing_sounds: 'breathingSounds'
+};
 
 // proxy forward redirectUri to http://localhost:{authPort}
 const redirectUri = 'https://correl8.me/authcallback';
@@ -87,9 +98,14 @@ adapter.types = [
           "id": "integer",
           "name": "keyword",
         },
-        "hr": "float",
         "breath": "float",
+        "hr": "float",
+        "rr": "float",
         "snoring": "float",
+        "rmssd": "float",
+        "mvt_score": "integer",
+        "chest_movement_rate": "float",
+        "breathing_sounds": "float",
       }
     }
   },
@@ -356,7 +372,9 @@ function importSleepSummary(c8, conf, firstDate, lastDate) {
       else if (firstDate) {
         step4.form.lastupdate = moment(firstDate).format(dateFormat);
       }
+      console.log(step4.form)
       const body = await rp(step4);
+      console.log(body)
       let obj = JSON.parse(body);
       // console.log(obj);
       let bulk = [];
@@ -468,18 +486,20 @@ function importSleepSummary(c8, conf, firstDate, lastDate) {
 
 function importSleep(c8, conf, firstDate, lastDate) {
   return new Promise(async (fulfill, reject) => {
-    try {      
+    try {
       const step4 = {
         method: 'GET',
         uri: 'https://wbsapi.withings.net/v2/sleep',
         form: {
           action: 'get',
-          data_fields: 'hr,rr,snoring'
+          // data_fields: Object.keys(adapter.types[1].fields.sleep).join(',')
+          data_fields: 'hr,rr,snoring,rmssd,mvt_score,chest_movement_rate,breathing_sounds'
         },
         headers: {
           Authorization: 'Bearer ' + conf.access_token
         }
       };
+      // console.log(step4.form.data_fields);
       if (firstDate) {
         step4.form.startdate = moment(firstDate).format(dateFormat);
       }
@@ -508,149 +528,57 @@ function importSleep(c8, conf, firstDate, lastDate) {
           s.modified = 1000 * s.modified;
           modTime = moment(s.modified);
         }
-        let hrCount = 0;
-        if (s.hr) {
-          for (const ts in s.hr) {
-            let value = s.hr[ts];
-            if (!value) {
-              continue;
-            }
-            let item = {};
-            let id = ts + '-hr';
-            item[ts] = value;
-            let t = moment(ts * 1000);
-            let hrData = {
-              "@timestamp": moment(ts * 1000).format(),
-              "ecs": {
-                "version": "1.0.1"
-              },
-              "event": {
-                "created": modTime.format(),
-                "dataset": "withings.sleep.hr",
-                "module": "withings",
-                "original": JSON.stringify(item),
-                "start": t.format(),
-              },
-              "date_details": {
-                "year": t.format('YYYY'),
-                "month": {
-                  "number": t.format('M'),
-                  "name": t.format('MMMM'),
-                },
-                "week_number": t.format('W'),
-                "day_of_year": t.format('DDD'),
-                "day_of_month": t.format('D'),
-                "day_of_week": {
-                  "number": t.format('d'),
-                  "name": t.format('dddd'),
-                }
-              },
-              "sleep": {
-                "hr": value
+        for (const df of Object.keys(dataFields)) {
+          // console.log(df, s, s[df]);
+          let tmpCount = 0;
+          if (s[df]) {
+            for (const ts in s[df]) {
+              let value = s[df][ts];
+              if (!value) {
+                continue;
               }
-            };
-            bulk.push({index: {_index: c8._index, _id: id}});
-            bulk.push(hrData);
-            hrCount++;
-          }
-          delete s.hr;
-          eventCount += hrCount;
-        }
-        let rrCount = 0;
-        if (s.rr) {
-          for (const ts in s.rr) {
-            let value = s.rr[ts];
-            if (!value) {
-              continue;
-            }
-            let item = {};
-            let id = ts + '-rr';
-            item[ts] = value;
-            let t = moment(ts * 1000);
-            let rrData = {
-              "@timestamp": moment(ts * 1000).format(),
-              "ecs": {
-                "version": "1.0.1"
-              },
-              "event": {
-                "created": modTime.format(),
-                "dataset": "withings.sleep.rr",
-                "module": "withings",
-                "original": JSON.stringify(item),
-                "start": t.format(),
-              },
-              "date_details": {
-                "year": t.format('YYYY'),
-                "month": {
-                  "number": t.format('M'),
-                  "name": t.format('MMMM'),
+              const data = {}
+              data[df] = value
+              let item = {};
+              let id = ts + '-' + df;
+              item[ts] = value;
+              let t = moment(ts * 1000);
+              let dfData = {
+                "@timestamp": moment(ts * 1000).format(),
+                "ecs": {
+                  "version": "1.6.0"
                 },
-                "week_number": t.format('W'),
-                "day_of_year": t.format('DDD'),
-                "day_of_month": t.format('D'),
-                "day_of_week": {
-                  "number": t.format('d'),
-                  "name": t.format('dddd'),
-                }
-              },
-              "sleep": {
-                "breath": value
-              }
-            };
-            bulk.push({index: {_index: c8._index, _id: id}});
-            bulk.push(rrData);
-            rrCount++;
-          }
-          delete s.rr;
-          eventCount += rrCount;
-        }
-        let snoringCount = 0;
-        if (s.snoring) {
-          for (const ts in s.snoring) {
-            let value = s.snoring[ts];
-            if (!value) {
-              continue;
-            }
-            let item = {};
-            let id = ts + '-snoring';
-            item[ts] = value;
-            let t = moment(ts * 1000);
-            let snoringData = {
-              "@timestamp": t.format(),
-              "ecs": {
-                "version": "1.0.1"
-              },
-              "event": {
-                "created": modTime.format(),
-                "dataset": "withings.sleep.snoring",
-                "module": "withings",
-                "original": JSON.stringify(item),
-                "start": t.format(),
-              },
-              "date_details": {
-                "year": t.format('YYYY'),
-                "month": {
-                  "number": t.format('M'),
-                  "name": t.format('MMMM'),
+                "event": {
+                  "created": modTime.format(),
+                  "dataset": `withings.sleep.${dataFields[df]}`,
+                  "ingested": new Date(),
+                  "kind": "metric",
+                  "module": "withings",
+                  "original": JSON.stringify(item),
+                  "start": t.format(),
                 },
-                "week_number": t.format('W'),
-                "day_of_year": t.format('DDD'),
-                "day_of_month": t.format('D'),
-                "day_of_week": {
-                  "number": t.format('d'),
-                  "name": t.format('dddd'),
-                }
-              },
-              "sleep": {
-                "snoring": value
-              }
-            };
-            bulk.push({index: {_index: c8._index, _id: id}});
-            bulk.push(snoringData);
-            snoringCount++;
+                "date_details": {
+                  "year": t.format('YYYY'),
+                  "month": {
+                    "number": t.format('M'),
+                    "name": t.format('MMMM'),
+                  },
+                  "week_number": t.format('W'),
+                  "day_of_year": t.format('DDD'),
+                  "day_of_month": t.format('D'),
+                  "day_of_week": {
+                    "number": t.format('d'),
+                    "name": t.format('dddd'),
+                  }
+                },
+                "sleep": data
+              };
+              bulk.push({index: {_index: c8._index, _id: id}});
+              bulk.push(dfData);
+              eventCount++;
+            }
+            delete s[df];
           }
-          delete s.snoring;
-          eventCount += snoringCount;
         }
         let d = moment(s.startdate * 1000);
         const startTime = moment(s.startdate * 1000);
@@ -719,7 +647,7 @@ function importSleep(c8, conf, firstDate, lastDate) {
           bulk.push(data);
           t = et;
         }
-          return;
+        return;
       });
       if (bulk.length > 0) {
         // console.log(JSON.stringify(bulk, null, 1));
@@ -733,13 +661,14 @@ function importSleep(c8, conf, firstDate, lastDate) {
           }
           reject(new Error(messages.length + ' errors in bulk insert:\n ' + messages.join('\n ')));
         }
-        fulfill(`Found ${periodCount} sleep period${result.items.length == 1 ? '' : 's'} and ${eventCount} hr, hr and snoring events. Indexed ${result.items.length} records in ${result.took} ms.`);
+        fulfill(`Found ${periodCount} sleep period${result.items.length == 1 ? '' : 's'} and ${eventCount} hr, rr, chest movement and snoring events. Indexed ${result.items.length} records in ${result.took} ms.`);
       }
       else {
         fulfill('No sleep periods to import');
       }
     }
     catch (e) {
+      console.error(e);
       reject(new Error(e));
     }
   });
