@@ -50,6 +50,17 @@ test('30 days are read again, without an end, and edits replace what was stored'
   assert.equal(Object.keys(second.docs.expense).length, 1)
 })
 
+test('an expense that was deleted, or got another type, goes away; older ones stay', async () => {
+  const first = await run([[row('2026-03-01', 3), row('2026-05-20', 3), row('2026-05-21', 4), row('2026-06-20', 5)]], { cursor: '2026-03-01T00:00:00+02:00' })
+  assert.equal(Object.keys(first.docs.expense).length, 4)
+  const second = await run([[row('2026-05-21', 6), row('2026-06-20', 5)]], { world: first.world, cursor: undefined })
+  assert.equal(second.status, 'ok')
+  assert.deepEqual(Object.keys(second.docs.expense).sort(), ['2026-03-01-3', '2026-05-21-6', '2026-06-20-5'])
+  // a period given by hand touches nothing after it
+  const third = await run([], { world: first.world, cursor: undefined, from: '2026-05-01T00:00:00+03:00', to: '2026-05-31T00:00:00+03:00' })
+  assert.deepEqual(Object.keys(third.docs.expense).sort(), ['2026-03-01-3', '2026-06-20-5'])
+})
+
 test('a period in the past has an end', async () => {
   const { requests } = await run([], { from: '2025-01-05T00:00:00+02:00', to: '2025-02-09T00:00:00+02:00' })
   assert.deepEqual(requests.map(({ query }) => [query.from, query.to]), [['5.1.2025', '9.2.2025']])

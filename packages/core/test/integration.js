@@ -93,4 +93,5 @@ test('deleting by id, by field and by period', async () => {
   await refresh()
   assert.equal(await correl8.deleteOthers('gone', [5, 6]), 0)
   await assert.rejects(correl8.deleteOthers('gone', []), /2 of 2 documents/)
+  assert.equal(await correl8.deleteOthers('gone', [], { gte: '2026-12-06', lt: '2026-12-07' }), 1)
 })

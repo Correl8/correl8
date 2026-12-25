@@ -268,10 +268,13 @@ export function createContext({
     /** Stores events in a declared index. An event with an id that exists replaces it. */
     index,
 
-    /** For a source that is read as a whole: stores its events, and deletes documents that it no longer has. */
-    async replaceAll(name, events) {
+    /**
+     * When the events are everything that the source has, or everything it has of a period: stores them, and
+     * deletes the other documents.
+     */
+    async replaceAll(name, events, period) {
       const count = await index(name, events)
-      const deleted = await correl8.deleteOthers(name, events.map(({ id }) => id))
+      const deleted = await correl8.deleteOthers(name, events.map(({ id }) => id), period)
       if (deleted) log.info(`${name}: deleted ${deleted} documents that the source no longer has`)
       return count
     },

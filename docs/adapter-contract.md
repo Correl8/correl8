@@ -53,7 +53,7 @@ error only to log it.
 | `ctx.fetch(url, init)`, `ctx.json(url, init)` | with a timeout, and retries when the source is busy. `json` throws an `HttpError` (`status`, `body`) unless the status is 2xx |
 | `ctx.api(url, init)` | `json` with the access token of the connection |
 | `ctx.index(name, events)` | stores events; any number at a time |
-| `ctx.replaceAll(name, events)` | for a source that is read as a whole each time: stores the events and deletes documents that it no longer has. Fails rather than deletes if more than a third of the index (and more than 10) would go |
+| `ctx.replaceAll(name, events, { gte, lt })` | when the events are everything the source has: stores them and deletes the other documents. With a period, only those whose `@timestamp` is in it. Fails rather than deletes if more than a third of the index (and more than 10) would go |
 | `ctx.remove(name, { field: values })` | deletes what the source says is gone |
 | `ctx.state.get()`, `ctx.state.set(value)` | a small JSON value per stream, saved only if the import succeeds |
 | `ctx.log` | `debug`, `info`, `warn`, `error`. Secrets are hidden. Don't log personal data |

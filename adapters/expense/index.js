@@ -72,7 +72,12 @@ export default defineAdapter({
     if (!dayjs(ctx.to).isSame(ctx.now(), 'day')) dates.to = day(ctx.to)
     const days = await getJson(ctx, `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(dates)}`) ?? []
     if (!Array.isArray(days)) throw new Error('Expenses: no list of days in the answer')
-    await ctx.index('expense', toEvents(days))
+    // What was deleted, or got another type, has to go. Not on the last day: the dates are in UTC (see
+    // toEvent), so the next day could begin before it ends.
+    await ctx.replaceAll('expense', toEvents(days), {
+      gte: dayjs(ctx.from).format('YYYY-MM-DD'),
+      ...(dates.to && { lt: dayjs(ctx.to).format('YYYY-MM-DD') }),
+    })
   },
 })
 

@@ -149,16 +149,17 @@ export class Correl8 {
   }
 
   /**
-   * Deletes all documents but these. Refuses if that would be many: then it is likelier that the source
-   * gave only a part of what it has.
+   * Deletes all documents but these, or only those of a period: from `gte` up to, but not including, `lt`.
+   * Refuses if that would be many: then it is likelier that the source gave only a part of what it has.
    */
-  async deleteOthers(name, ids) {
+  async deleteOthers(name, ids, period) {
     const index = this.indexName(name)
-    const query = { bool: { must_not: [{ ids: { values: ids.map(String) } }] } }
+    const filter = period ? [{ range: { '@timestamp': period } }] : []
+    const query = { bool: { filter, must_not: [{ ids: { values: ids.map(String) } }] } }
     const { count: others } = await this.client.count({ index, query })
     if (!others) return 0
-    const { count: total } = await this.client.count({ index })
-    if (!ids.length || (others > FEW && others > total * MOST_DELETED)) {
+    const { count: total } = await this.client.count({ index, query: { bool: { filter } } })
+    if ((!ids.length && !period) || (others > FEW && others > total * MOST_DELETED)) {
       throw new Error(`${others} of ${total} documents in ${index} are not in the source any more. That is too many to delete without asking.`)
     }
     const { deleted } = await this.client.deleteByQuery({ index, query, conflicts: 'proceed' })

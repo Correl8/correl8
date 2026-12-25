@@ -36,3 +36,16 @@ test('a wrong key is reported, without showing the key', async () => {
   assert.match(run.errors[0].error.message, /RescueTime: key not found/)
   assert.equal(run.log.join('\n').includes('invented-api-key'), false)
 })
+
+test('after a long pause no request asks for more than the 30 days that RescueTime allows', async () => {
+  const run = await testRun(adapter, { settings, cursor: '2026-01-10T12:00:00+02:00', now: '2026-06-15T23:59:00+03:00', responses: [
+    { url: 'https://www.rescuetime.com/anapi/data', body: { rows: [] } },
+  ] })
+  assert.equal(run.status, 'ok')
+  assert.equal(run.caughtUp, true)
+  assert.ok(run.requests.length > 5)
+  for (const { url } of run.requests) {
+    const [first, last] = ['restrict_begin', 'restrict_end'].map((name) => Date.parse(new URL(url).searchParams.get(name)))
+    assert.ok((last - first) / 86400e3 <= 30, `${(last - first) / 86400e3} days`)
+  }
+})

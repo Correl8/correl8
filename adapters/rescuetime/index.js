@@ -44,8 +44,9 @@ export default defineAdapter({
       },
     },
   },
-  // computers that were offline send their data later
-  window: { size: '30d', overlap: '2d', start: '30d' },
+  // Computers that were offline send their data later. RescueTime refuses more than 30 days from the first
+  // day to the last, overlap included.
+  window: { size: '25d', overlap: '2d', start: '30d' },
   schedule: '*/30 * * * *',
   staleAfter: '4d',
 
