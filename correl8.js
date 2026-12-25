@@ -48,13 +48,6 @@ const correl8 = function(doctype, basename, clientOpts) {
     }
   };
 
-  // config index created automatically if it doesn't exist already
-  // methods using the config index must await for this; never rejects
-  const configReady = createIfMissing(self.configIndex).catch((error) => {
-    console.error('Could not create config index ' + self.configIndex + '!');
-    console.trace(error);
-  });
-
   this.index = (newName) => {
     if (newName) {
       self._index = self.INDEX_BASE + '-' + newName.toLowerCase();
@@ -71,7 +64,6 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.config = async (object) => {
-    await configReady;
     let params = {
       index: self.configIndex,
       // type: self.configType
@@ -79,8 +71,12 @@ const correl8 = function(doctype, basename, clientOpts) {
     let searchParams = Object.assign({}, params); // create copy
     searchParams.q = '_id:' + self.configId;
     searchParams.size = 1;
+    // no config index means no settings yet: return an empty result
+    searchParams.ignore_unavailable = true;
     if (object) {
       try {
+        // not created before there is something to store: most types have no settings
+        await createIfMissing(self.configIndex);
         // merge into the existing document, or create it if there is none
         // refresh makes the change visible to searches right away
         await client.update({
@@ -265,10 +261,9 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.remove = () => {
-    return configReady.then(() => {
-      return client.indices.delete({index: self._index});
-    }).then((result) => {
-      return client.indices.delete({index: self.configIndex});
+    return client.indices.delete({index: self._index}).then((result) => {
+      // there is no config index if settings were never saved
+      return client.indices.delete({index: self.configIndex, ignore_unavailable: true});
     }).catch((error) => {
       console.warn('Could not delete index ' + self._index);
       console.trace(new Error(error));
@@ -301,7 +296,7 @@ const correl8 = function(doctype, basename, clientOpts) {
   };
 
   this.release = () => {
-    return configReady.then(() => client.close());
+    return client.close();
   };
 
   this.trimResults = (r) => {

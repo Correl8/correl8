@@ -31,16 +31,37 @@ test('constructor does not modify the options passed in', async () => {
   await c.release();
 });
 
-test('config waits until the config index has been created', async () => {
-  es.override({method: 'PUT', match: /^\/slow-foo-config$/, delay: 100});
-  const c = new Correl8('foo', 'slow', {node: es.node});
-  await c.config();
-  const calls = es.requests.filter((r) => r.path.startsWith('/slow-foo-config'));
-  assert.deepEqual(calls.map((r) => r.method + ' ' + r.path), [
-    'HEAD /slow-foo-config', 'PUT /slow-foo-config', 'POST /slow-foo-config/_search',
-  ]);
-  assert.ok(es.indices.has('slow-foo-config'));
+test('constructor sends no requests', async () => {
+  const c = new Correl8('foo', 'quiet', {node: es.node});
+  await new Promise((resolve) => setTimeout(resolve, 50));
   await c.release();
+  assert.deepEqual(es.requests, []);
+});
+
+test('reading data or settings creates no indices', async () => {
+  await assert.rejects(c8.search({query: {match_all: {}}}), /index_not_found/);
+  const result = await c8.config();
+  assert.deepEqual(result.hits.hits, []);
+  assert.deepEqual([...es.indices.keys()], []);
+});
+
+test('config creates the config index when settings are saved', async () => {
+  await c8.config({a: 1});
+  assert.deepEqual([...es.indices.keys()], ['test-foo-config']);
+});
+
+test('remove deletes the data index even if there is no config index', async () => {
+  es.indices.set('test-foo', {});
+  await c8.remove();
+  assert.equal(es.indices.size, 0);
+  assert.equal(console.warn.mock?.callCount() ?? 0, 0);
+});
+
+test('remove deletes both indices', async () => {
+  es.indices.set('test-foo', {});
+  await c8.config({a: 1});
+  await c8.remove();
+  assert.equal(es.indices.size, 0);
 });
 
 test('config returns settings that were just saved', async () => {
@@ -133,6 +154,7 @@ test('deleteMany deletes the documents that match', async () => {
 });
 
 test('deleteMany sends no bulk request when nothing matches', async () => {
+  es.indices.set('test-foo', {});
   const result = await c8.deleteMany({query: {match_all: {}}});
   assert.equal(es.find('POST', /_bulk/).length, 0);
   assert.deepEqual(result.items, []);

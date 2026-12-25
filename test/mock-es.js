@@ -16,6 +16,9 @@ module.exports = async function startMockES() {
       const path = decodeURIComponent(req.url.split('?')[0]);
       const [, index, action, id] = path.split('/');
       const refresh = /[?&]refresh=true/.test(req.url);
+      const ignoreUnavailable = /[?&]ignore_unavailable=true/.test(req.url);
+      const missing = !indices.has(index) && !ignoreUnavailable;
+      const notFound = {error: {type: 'index_not_found_exception', reason: 'no such index'}, status: 404};
       const body = req.headers['content-type']?.includes('ndjson')
         ? raw.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
         : (raw ? JSON.parse(raw) : undefined);
@@ -44,7 +47,15 @@ module.exports = async function startMockES() {
         }
       }
       else if (!action && req.method === 'DELETE') {
+        if (missing) {
+          status = 404;
+          reply = notFound;
+        }
         indices.delete(index);
+      }
+      else if (['_search', '_update'].includes(action) && !override && missing) {
+        status = 404;
+        reply = notFound;
       }
       else if (action === '_mapping' && req.method === 'GET') {
         reply = {[index]: {mappings: indices.get(index)}};
