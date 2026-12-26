@@ -47,12 +47,32 @@ function field(type, path) {
 function convert(fields, path) {
   const properties = {}
   for (const [name, value] of Object.entries(fields)) {
+    if (name === ANY) continue // see dynamicTemplates
     const here = path ? `${path}.${name}` : name
     properties[name] = value && typeof value === 'object'
       ? { properties: convert(value, here) }
       : field(value, here)
   }
   return properties
+}
+
+// { '*': 'double' } in an adapter's fields: any field there, named by the source (such as the headings of
+// a sheet), gets this type. Without it Elasticsearch would guess from the first value, and a 3 would make
+// later values of 3.5 into 3.
+const ANY = '*'
+
+/** Elasticsearch's dynamic_templates for the fields named '*'. */
+export function dynamicTemplates(fields = {}, path = '') {
+  const templates = []
+  for (const [name, value] of Object.entries(fields)) {
+    if (name === ANY) {
+      if (!path || (value && typeof value === 'object')) throw new SettingsError(`"*" needs a type, inside an object: ${path || 'top level'}`)
+      templates.push({ [`${path}.*`]: { path_match: `${path}.*`, mapping: field(value, `${path}.*`) } })
+    } else if (value && typeof value === 'object') {
+      templates.push(...dynamicTemplates(value, path ? `${path}.${name}` : name))
+    }
+  }
+  return templates
 }
 
 /** The properties for a new index: the common fields and the adapter's own. */

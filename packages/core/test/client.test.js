@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { BulkError, Correl8 } from '../src/index.js'
-import { createMapping, missingFields } from '../src/mapping.js'
+import { createMapping, dynamicTemplates, missingFields } from '../src/mapping.js'
 import { MemoryElastic } from '../src/testkit.js'
 
 const setup = async (fields = { demo: { n: 'long' } }) => {
@@ -45,6 +45,26 @@ test('old keyword fields get a length limit and keep their other options', () =>
   assert.deepEqual(missingFields(wanted, existing), {
     event: { properties: { original: { type: 'keyword', doc_values: true, ignore_above: 8191 } } },
   })
+})
+
+test('fields named "*" get their type from a dynamic template', async () => {
+  const fields = { demo: { name: 'keyword', numbers: { '*': 'double' }, texts: { '*': 'keyword' } } }
+  assert.deepEqual(dynamicTemplates(fields), [
+    { 'demo.numbers.*': { path_match: 'demo.numbers.*', mapping: { type: 'double' } } },
+    { 'demo.texts.*': { path_match: 'demo.texts.*', mapping: { type: 'keyword', ignore_above: 8191 } } },
+  ])
+  assert.deepEqual(createMapping(fields).demo.properties.numbers, { properties: {} })
+  assert.throws(() => dynamicTemplates({ '*': 'long' }), /inside an object/)
+  assert.throws(() => dynamicTemplates({ demo: { '*': { n: 'long' } } }), /needs a type/)
+  assert.throws(() => dynamicTemplates({ demo: { '*': 'string' } }), /"string" for demo\.\*/)
+
+  const elastic = new MemoryElastic()
+  const correl8 = new Correl8({ base: 'test', client: elastic })
+  assert.equal(await correl8.ensureIndex('demo', fields), 'created')
+  assert.equal(elastic.get('test-demo').templates.length, 2)
+  assert.equal(await correl8.ensureIndex('demo', fields), 'unchanged')
+  assert.equal(await correl8.ensureIndex('demo', { demo: { ...fields.demo, more: { '*': 'date' } } }), 'extended')
+  assert.equal(elastic.get('test-demo').templates.length, 3)
 })
 
 test('ensureIndex creates, then extends, then leaves alone', async () => {

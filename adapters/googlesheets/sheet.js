@@ -1,4 +1,4 @@
-// Reads a table from a Google sheet, for the adapters that have one: car and water.
+// Reads a table from a Google sheet, for car and water; googlesheets uses CONNECTION and numberRepeated.
 // https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get
 //
 // The whole table is read every time, so corrections to old rows are found too.

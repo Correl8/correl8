@@ -1,6 +1,6 @@
 // What an adapter may declare. See docs/adapter-contract.md.
 import { SettingsError } from './errors.js'
-import { createMapping } from './mapping.js'
+import { createMapping, dynamicTemplates } from './mapping.js'
 
 const ID = /^[a-z][a-z0-9-]*$/
 const KINDS = new Set(['import', 'receiver'])
@@ -42,6 +42,7 @@ export function defineAdapter(definition) {
   for (const [name, fields] of Object.entries(indices)) {
     try {
       createMapping(fields)
+      dynamicTemplates(fields)
     } catch (error) {
       fail(`index ${name}: ${error.message}`)
     }

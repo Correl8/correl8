@@ -16,7 +16,8 @@ in it are connected, in Kibana.
 
 | Adapter | Source | Needs |
 |---|---|---|
-| `car`, `water` | your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the costs of a car, and readings of a water meter | sign-in to Google |
+| `googlesheets` | rows of your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the headings name the fields, and a column headed Date, Time or When tells when. Try it with [`example.csv`](adapters/googlesheets/example.csv): import it into a new sheet | sign-in to Google, and the ID and range of each sheet |
+| `car`, `water` | two Google sheets with their own layout: the costs of a car, and readings of a water meter. Examples of an adapter for one sheet | sign-in to Google |
 | `expense` | daily expenses by type, from [Expense](https://github.com/samuelmr/expense), a budgeting app you host yourself | the address of its JSON list |
 | `googlecalendar` | [Google Calendar](https://developers.google.com/workspace/calendar), one year ahead too | sign-in to Google |
 | `googlefit` | [Google Fit](https://developers.google.com/fit). Google closes it during 2027 | sign-in to Google |

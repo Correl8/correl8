@@ -2,7 +2,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Client } from '@elastic/elasticsearch'
 import { BulkError } from './errors.js'
-import { createMapping, missingFields } from './mapping.js'
+import { createMapping, dynamicTemplates, missingFields } from './mapping.js'
 
 const MAX_DOCS = 500
 const MAX_BYTES = 5e6
@@ -35,9 +35,10 @@ export class Correl8 {
   async ensureIndex(name, fields) {
     const index = this.indexName(name)
     const wanted = createMapping(fields)
+    const templates = dynamicTemplates(fields)
     if (!await this.client.indices.exists({ index })) {
       try {
-        await this.client.indices.create({ index, mappings: { properties: wanted } })
+        await this.client.indices.create({ index, mappings: { properties: wanted, ...(templates.length && { dynamic_templates: templates }) } })
         return 'created'
       } catch (error) {
         // another process may have been faster
@@ -47,8 +48,10 @@ export class Correl8 {
     // The name may be an alias (indices reindexed by the upgrade assistant), so don't look it up by name.
     const [current] = Object.values(await this.client.indices.getMapping({ index }))
     const properties = missingFields(wanted, current?.mappings?.properties)
-    if (!Object.keys(properties).length) return 'unchanged'
-    await this.client.indices.putMapping({ index, properties })
+    // Templates are replaced as a whole; only those of the adapter are kept.
+    const newTemplates = templates.length && JSON.stringify(templates) !== JSON.stringify(current?.mappings?.dynamic_templates ?? [])
+    if (!Object.keys(properties).length && !newTemplates) return 'unchanged'
+    await this.client.indices.putMapping({ index, properties, ...(newTemplates && { dynamic_templates: templates }) })
     return 'extended'
   }
 

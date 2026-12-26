@@ -25,10 +25,13 @@ export class MemoryElastic {
     this.indices = {
       exists: async ({ index }) => this.stores.has(index),
       create: async ({ index, mappings }) => {
-        this.stores.set(index, { properties: structuredClone(mappings.properties), docs: new Map() })
+        this.stores.set(index, { properties: structuredClone(mappings.properties), templates: mappings.dynamic_templates, docs: new Map() })
       },
-      getMapping: async ({ index }) => ({ [index]: { mappings: { properties: get(index).properties } } }),
-      putMapping: async ({ index, properties }) => { merge(get(index).properties, structuredClone(properties)) },
+      getMapping: async ({ index }) => ({ [index]: { mappings: { properties: get(index).properties, ...(get(index).templates && { dynamic_templates: get(index).templates }) } } }),
+      putMapping: async ({ index, properties, dynamic_templates: templates }) => {
+        merge(get(index).properties, structuredClone(properties))
+        if (templates) get(index).templates = structuredClone(templates)
+      },
     }
     this.get = get
   }
