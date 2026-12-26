@@ -16,7 +16,7 @@ in it are connected, in Kibana.
 
 | Adapter | Source | Needs |
 |---|---|---|
-| `googlesheets` | rows of your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the headings name the fields, and a column headed Date, Time or When tells when. Try it with [`example.csv`](adapters/googlesheets/example.csv): import it into a new sheet | sign-in to Google, and the ID and range of each sheet |
+| `googlesheets` | rows of your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the headings name the fields, and a column headed Date, Time or When tells when. Try it with the [example sheet](https://docs.google.com/spreadsheets/d/1KeYKlHpWH9PQ9c4vMHxlSvTXph_E-hj0l0FxKeefQJs/edit?usp=sharing): its ID is `1KeYKlHpWH9PQ9c4vMHxlSvTXph_E-hj0l0FxKeefQJs` and its range `A:F` (the first tab; the same data as [`example.csv`](adapters/googlesheets/example.csv)) | sign-in to Google, and the ID and range of each sheet |
 | `car`, `water` | two Google sheets with their own layout: the costs of a car, and readings of a water meter. Examples of an adapter for one sheet | sign-in to Google |
 | `expense` | daily expenses by type, from [Expense](https://github.com/samuelmr/expense), a budgeting app you host yourself | the address of its JSON list |
 | `googlecalendar` | [Google Calendar](https://developers.google.com/workspace/calendar), one year ahead too | sign-in to Google |
