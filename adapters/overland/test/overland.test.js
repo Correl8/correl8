@@ -4,12 +4,12 @@ import { MemoryElastic, testReceive } from 'correl8/testkit'
 import adapter from '../index.js'
 
 const settings = { token: 'invented-token' }
-const query = { token: 'invented-token' }
+const headers = { authorization: 'Bearer invented-token' }
 const place = (timestamp, more = {}) => ({
   type: 'Feature', geometry: { type: 'Point', coordinates: [24.9, 60.2] },
   properties: { timestamp, speed: 1, motion: ['walking'], ...more },
 })
-const send = (locations, options) => testReceive(adapter, [{ query, body: { locations, trip: { mode: 'walk' } } }], { settings, ...options })
+const send = (locations, options) => testReceive(adapter, [{ headers, body: { locations, trip: { mode: 'walk' } } }], { settings, ...options })
 
 test('each location gets its own time, slice and original', async () => {
   const { answers, docs } = await send([place('2026-12-25T11:07:00Z'), place('2026-12-25T11:12:00Z')])
@@ -27,7 +27,7 @@ test('each location gets its own time, slice and original', async () => {
 test('a trip, a visit and a location of the same second are all kept, also when they are sent again', async () => {
   const time = '2026-12-25T11:07:00Z'
   const locations = [place(time), place(time, { type: 'trip', mode: 'walking' }), place(time, { action: 'visit' })]
-  const { docs } = await testReceive(adapter, [{ query, body: { locations } }, { query, body: { locations } }], { settings })
+  const { docs } = await testReceive(adapter, [{ headers, body: { locations } }, { headers, body: { locations } }], { settings })
   assert.deepEqual(Object.keys(docs.overland), ['2026-12-25T11:07:00.000Z', '2026-12-25T11:07:00.000Z-trip', '2026-12-25T11:07:00.000Z-visit'])
 })
 
@@ -56,8 +56,8 @@ test('without the right token nothing is stored', async () => {
 
 test('a request without locations is refused, one with a broken location is not', async () => {
   const { answers, docs } = await testReceive(adapter, [
-    { query }, { query, body: { locations: 'none' } },
-    { query, body: { locations: [place('not a time'), { type: 'Feature' }, place('2026-12-25T11:07:00Z')] } },
+    { headers }, { headers, body: { locations: 'none' } },
+    { headers, body: { locations: [place('not a time'), { type: 'Feature' }, place('2026-12-25T11:07:00Z')] } },
   ], { settings })
   assert.deepEqual(answers.map((a) => a.status), [400, 400, 200])
   assert.equal(Object.keys(docs.overland).length, 1)

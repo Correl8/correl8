@@ -312,13 +312,11 @@ function everythingPanel(page) {
 function addressPanel(page, settings) {
   const { receiveUrl } = page.adapter
   const header = copyable('', 'the header')
-  const full = copyable('', 'the address with the token')
   const note = h('p', { class: 'notice', role: 'status' })
   const draw = () => {
     const typed = settings?.form.raw('token')
     const token = typed || page.token
     header.set(`Authorization: Bearer ${token || '<token>'}`)
-    full.set(`${receiveUrl}?token=${token ? encodeURIComponent(token) : '<token>'}`)
     note.hidden = !token
     setText(note, typed ? 'With the token that you are typing. Save it before you use it.'
       : 'Copy what you need now. The token is not shown again after you leave this page.')
@@ -328,10 +326,9 @@ function addressPanel(page, settings) {
     element: panel('Address',
       h('p', null, 'A device or app sends its data here by itself, so there is no schedule. Give it this address:'),
       copyable(receiveUrl, 'the address'),
-      h('p', null, 'It also has to give the token from the settings, in one of two ways.'),
+      h('p', null, 'It also has to give the token from the settings, as a header. In Overland, it goes in Access Token.'),
       note,
-      h('h3', null, 'As a header'), header,
-      h('h3', null, 'Or in the address'), full),
+      h('h3', null, 'The header'), header),
     update: draw,
   }
 }

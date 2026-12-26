@@ -12,7 +12,7 @@ const KEYS = new Set([
 // Every receiver is open to the internet, so none works without a token.
 const RECEIVER_TOKEN = Object.freeze({
   label: 'Token', secret: true, required: true, shortest: 20,
-  help: 'At least 20 characters. The sender has to give it, as "Authorization: Bearer <token>" or "?token=<token>" in the address.',
+  help: 'At least 20 characters. The sender has to give it in a header, as "Authorization: Bearer <token>".',
 })
 const UNITS = { s: 1e3, m: 60e3, h: 3600e3, d: 86400e3 }
 

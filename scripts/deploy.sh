@@ -67,7 +67,7 @@ as_owner mkdir -p "$folder" "$APP/shared/data"
 git archive HEAD | as_owner tar -x -C "$folder"
 as_owner ln -s ../../shared/.env "$folder/.env"
 as_owner ln -s ../../shared/data "$folder/data"
-as_owner sh -c "cd '$folder' && npm ci --omit=dev --no-audit --no-fund --silent"
+as_owner sh -c "cd '$folder' && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --silent"
 # Loads every adapter and opens the settings, before anything changes
 as_owner sh -c "cd '$folder' && node packages/cli/correl8.js list" >/dev/null
 

@@ -83,7 +83,7 @@ const inventAdapters = () => [
 ]
 
 const RECEIVER_TOKEN = {
-  token: { label: 'Token', secret: true, required: true, help: 'The sender has to give it, as "Authorization: Bearer <token>" or "?token=<token>" in the address.' },
+  token: { label: 'Token', secret: true, required: true, help: 'The sender has to give it in a header, as "Authorization: Bearer <token>".' },
 }
 const CLIENT = { clientId: { label: 'Client ID', required: true }, clientSecret: { label: 'Client secret', required: true, secret: true } }
 

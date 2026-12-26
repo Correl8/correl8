@@ -76,6 +76,17 @@ test('the cookie of the page is taken along to where it redirects', async () => 
   assert.deepEqual(Object.keys(docs.expense), ['2026-06-15-3'])
 })
 
+test('the cookie never goes to another site', async () => {
+  const elsewhere = 'https://other.example/data?day=1'
+  const { status, requests } = await run(undefined, { responses: [
+    { url: PAGE, body: redirect(elsewhere, 'session=invented; path=/') },
+    { url: elsewhere, body: ({ headers }) => [[row('2026-06-15', headers.get('cookie') ? 0 : 3)]] },
+  ] })
+  assert.equal(status, 'ok')
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].headers.get('cookie'), null)
+})
+
 test('redirects may be relative and several, but not endless', async () => {
   const several = await run(undefined, { responses: [
     { url: PAGE, body: redirect('/step', 'session=invented') },

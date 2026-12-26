@@ -163,9 +163,12 @@ async function firstCursor({ adapter, correl8, stream, now }) {
   return start.date ?? new Date(now() - start.ago)
 }
 
-/** Does a request to a receiver have its token, in the Authorization header or in the address? */
-export function hasToken({ headers, query }, token) {
-  const given = /^Bearer (.+)$/i.exec(headers?.authorization ?? '')?.[1] ?? query?.token
+/**
+ * Does a request to a receiver have its token in the Authorization header? Not in the address: addresses
+ * end up in the logs of web servers and proxies.
+ */
+export function hasToken({ headers }, token) {
+  const given = /^Bearer (.+)$/i.exec(headers?.authorization ?? '')?.[1]
   return sameText(given, token)
 }
 

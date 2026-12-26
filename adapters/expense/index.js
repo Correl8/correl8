@@ -83,7 +83,8 @@ export default defineAdapter({
 
 /**
  * The page answers with a cookie and a redirect, and wants to see the cookie at the new address. fetch
- * would follow the redirect without it. No error may contain the address, or anything of the answer.
+ * would follow the redirect without it. The cookie goes only to the site that gave it, as in a browser.
+ * No error may contain the address, or anything of the answer.
  */
 async function getJson(ctx, url) {
   let cookie
@@ -93,7 +94,9 @@ async function getJson(ctx, url) {
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel()
       cookie = response.headers.getSetCookie().at(-1)?.split(';')[0] ?? cookie
-      url = new URL(location, url).href
+      const next = new URL(location, url)
+      if (next.origin !== new URL(url).origin) cookie = undefined
+      url = next.href
       continue
     }
     if (!response.ok) throw new Error(`Expenses: the page answered with status ${response.status}`)

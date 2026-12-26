@@ -85,9 +85,9 @@ test('receivers take what is sent with the right token', async (t) => {
     const right = await post(bearer, '', `header-${i}`)
     assert.equal(right.status, 200)
     assert.deepEqual(right.body, { result: 'ok' })
-    assert.equal((await post({}, `?token=${SECRETS.token}`, `query-${i}`)).status, 200)
+    assert.equal((await post({}, `?token=${SECRETS.token}`, `query-${i}`)).status, 401, 'not in the address')
   }
-  assert.deepEqual([...world.elastic.stores.get('test-demo').docs.keys()].sort(), [0, 1, 2, 3].flatMap((i) => [`header-${i}`, `query-${i}`]).sort())
+  assert.deepEqual([...world.elastic.stores.get('test-demo').docs.keys()].sort(), [0, 1, 2, 3].map((i) => `header-${i}`).sort())
   assert.equal(world.store.schedule('phone').newestEvent.toISOString(), '2026-06-15T08:00:00.000Z')
 
   for (const target of ['/receive/demo', '/receive/nothing', '/receive/constructor']) {
@@ -101,7 +101,8 @@ test('receivers take what is sent with the right token', async (t) => {
 test('a receiver that fails makes the sender keep its data', async (t) => {
   const world = await createWorld(t)
   world.fillIn()
-  const post = (options) => world.request('POST', `/receive/phone?token=${SECRETS.token}`, options)
+  const bearer = { authorization: `Bearer ${SECRETS.token}` }
+  const post = ({ headers, ...options }) => world.request('POST', '/receive/phone', { ...options, headers: { ...bearer, ...headers } })
   const { status, body } = await post({ body: { explode: true } })
   assert.equal(status, 500)
   assert.ok(body.error)
@@ -117,9 +118,9 @@ test('receivers take more than the API, but only with a token', async (t) => {
   const world = await createWorld(t)
   world.fillIn()
   const body = { id: 'big', time: '2026-06-15T08:00:00Z', filler: 'x'.repeat(2e6) }
-  assert.equal((await world.request('POST', `/receive/phone?token=${SECRETS.token}`, { body })).status, 200)
+  assert.equal((await world.request('POST', '/receive/phone', { body, headers: { authorization: `Bearer ${SECRETS.token}` } })).status, 200)
   // A broken body is noticed only if it is read, so this shows that it isn't
-  assert.equal((await world.request('POST', '/receive/phone?token=wrong', { raw: '{' })).status, 401)
+  assert.equal((await world.request('POST', '/receive/phone', { raw: '{', headers: { authorization: 'Bearer wrong' } })).status, 401)
 })
 
 test('CORREL8_RECEIVER_HOSTS', () => {
