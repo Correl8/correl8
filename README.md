@@ -16,20 +16,20 @@ in it are connected, in Kibana.
 
 | Adapter | Source | Needs |
 |---|---|---|
-| `car`, `water` | Google Sheets | sign-in to Google |
-| `expense` | a web page of your own that answers with JSON | its address |
-| `googlecalendar` | Google Calendar, one year ahead too | sign-in to Google |
-| `googlefit` | Google Fit. Google closes it during 2027 | sign-in to Google |
-| `lastfm` | tracks listened to. Read the [terms](https://www.last.fm/api/tos) first: they limit what may be stored, and for how long | an API key |
-| `neurio` | electricity consumption. The maker has ended its support | client ID and secret |
-| `netatmo` | weather stations | sign-in to Netatmo |
-| `op` | bank transactions from exported files | two folders |
-| `oura` | sleep, activity, readiness | sign-in to Oura |
+| `car`, `water` | your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the costs of a car, and readings of a water meter | sign-in to Google |
+| `expense` | daily expenses by type, from [Expense](https://github.com/samuelmr/expense), a budgeting app you host yourself | the address of its JSON list |
+| `googlecalendar` | [Google Calendar](https://developers.google.com/workspace/calendar), one year ahead too | sign-in to Google |
+| `googlefit` | [Google Fit](https://developers.google.com/fit). Google closes it during 2027 | sign-in to Google |
+| `lastfm` | tracks listened to, from [Last.fm](https://www.last.fm/api). Read the [terms](https://www.last.fm/api/tos) first: they limit what may be stored, and for how long | an API key |
+| `neurio` | electricity consumption, from a [Neurio](https://api.neur.io/docs/) home energy monitor. The maker has ended its support | client ID and secret |
+| `netatmo` | [Netatmo](https://dev.netatmo.com/apidocumentation/weather) weather stations | sign-in to Netatmo |
+| `op` | bank transactions, from CSV files exported in the web bank of [OP](https://www.op.fi/) | two folders |
+| `oura` | sleep, activity and readiness, from the [Oura](https://cloud.ouraring.com/v2/docs) ring | sign-in to Oura |
 | `overland` | locations from the [Overland](https://github.com/aaronpk/Overland-iOS) app | a token, given to the app too |
-| `rescuetime` | time spent on computers | an API key |
-| `smartthings` | events of the devices at home, passed on by [Ctrl-](https://github.com/samuelmr/ctrldash) | a token, given to Ctrl- too |
-| `tracktime` | a diary of time use | its address |
-| `withings` | weight, sleep, activity | sign-in to Withings |
+| `rescuetime` | time spent on computers, from [RescueTime](https://www.rescuetime.com/anapi/setup/documentation) | an API key |
+| `smartthings` | events of the devices at home, from [SmartThings](https://developer.smartthings.com/), passed on by [Ctrl-](https://github.com/samuelmr/ctrldash) | a token, given to Ctrl- too |
+| `tracktime` | a diary of time use: activities, places and company, from [Tracktime](https://github.com/samuelmr/tracktime), which you host yourself | the address of its JSON list |
+| `withings` | weight, sleep and activity, from [Withings](https://developer.withings.com/) | sign-in to Withings |
 
 Adapters that no longer work are in the git history, at the tag `retired-adapters`.
 
