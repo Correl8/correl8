@@ -27,6 +27,7 @@ in it are connected, in Kibana.
 | `oura` | sleep, activity, readiness | sign-in to Oura |
 | `overland` | locations from the [Overland](https://github.com/aaronpk/Overland-iOS) app | a token, given to the app too |
 | `rescuetime` | time spent on computers | an API key |
+| `smartthings` | events of the devices at home, passed on by [Ctrl-](https://github.com/samuelmr/ctrldash) | a token, given to Ctrl- too |
 | `tracktime` | a diary of time use | its address |
 | `withings` | weight, sleep, activity | sign-in to Withings |
 
