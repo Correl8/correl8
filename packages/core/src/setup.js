@@ -41,12 +41,14 @@ export function setup(env = process.env, { log = new Logger({ level: env.LOG_LEV
   if (missing.length) throw new SettingsError(`Set ${missing.join(' and ')} in the environment or in .env`)
   const url = env.CORREL8_URL ?? 'http://localhost:6838'
   log.hide(env.CORREL8_SECRET, env.ELASTIC_PASSWORD, env.ELASTIC_API_KEY)
+  const ca = env.ELASTIC_CA && readCa(path.resolve(root, env.ELASTIC_CA))
 
   const store = new Store({ file: path.resolve(root, env.CORREL8_DB ?? 'data/correl8.db'), secretKey: env.CORREL8_SECRET })
   const correl8 = new Correl8({
     base: env.CORREL8_BASE,
     elastic: {
       node: env.ELASTIC_NODE ?? 'http://localhost:9200',
+      ...(ca && { tls: { ca } }),
       ...(env.ELASTIC_API_KEY
         ? { auth: { apiKey: env.ELASTIC_API_KEY } }
         : env.ELASTIC_USERNAME && { auth: { username: env.ELASTIC_USERNAME, password: env.ELASTIC_PASSWORD } }),
@@ -56,4 +58,13 @@ export function setup(env = process.env, { log = new Logger({ level: env.LOG_LEV
     store, providers: PROVIDERS, log, redirectUri: env.CORREL8_REDIRECT ?? new URL('/authcallback', url).href,
   })
   return { store, correl8, connections, log, url }
+}
+
+/** The certificate that Elasticsearch's own https certificate is signed with (http_ca.crt). */
+function readCa(file) {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    throw new SettingsError(`ELASTIC_CA: can't read ${file} (${error.code})`)
+  }
 }

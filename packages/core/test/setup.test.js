@@ -60,6 +60,12 @@ test('the parts fit together, and the log hides the passwords', async () => {
     store.close()
     await correl8.close()
   }
+  assert.throws(() => setup({ ...env, ELASTIC_CA: 'missing.crt' }, { log, root }), /ELASTIC_CA: can't read .*missing\.crt \(ENOENT\)/)
+  const caFile = path.join(root, 'ca.crt')
+  fs.writeFileSync(caFile, 'invented certificate')
+  const withCa = setup({ ...env, ELASTIC_CA: caFile }, { log })
+  withCa.store.close()
+  await withCa.correl8.close()
   const other = setup({ ...env, CORREL8_REDIRECT: 'https://old.example/authcallback' }, { log })
   assert.equal(other.connections.redirectUri, 'https://old.example/authcallback')
   other.store.close()
