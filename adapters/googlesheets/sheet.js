@@ -1,4 +1,4 @@
-// Reads a table from a Google sheet, for car and water; googlesheets uses CONNECTION and numberRepeated.
+// Reads a table from a Google sheet, for car and household; googlesheets uses CONNECTION and numberRepeated.
 // https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get
 //
 // The whole table is read every time, so corrections to old rows are found too.
@@ -19,6 +19,14 @@ export const settings = (columns) => ({
   },
 })
 
+/** All cells of the range in the settings, row by row: numbers as numbers, but dates as they are shown in the sheet. */
+export async function readValues(ctx) {
+  const { sheetId, range } = ctx.settings
+  const query = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' })
+  const { values = [] } = await ctx.api(`${API}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?${query}`)
+  return values
+}
+
 /**
  * The rows under the headings, except those where the column `needs` is empty: under the table there are often
  * rows that have only formulas.
@@ -26,11 +34,7 @@ export const settings = (columns) => ({
  * @returns {Promise<{row: Array, day: object}[]>}
  */
 export async function readTable(ctx, { headings, needs, dayOf }) {
-  const { sheetId, range } = ctx.settings
-  // numbers as numbers, but dates as they are shown in the sheet
-  const query = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING' })
-  const { values = [] } = await ctx.api(`${API}/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}?${query}`)
-  const rows = values.slice(headings)
+  const rows = (await readValues(ctx)).slice(headings)
   return rows.flatMap((row, i) => {
     if ([undefined, null, ''].includes(row[needs])) return []
     const day = dayOf(row)

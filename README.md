@@ -17,7 +17,8 @@ in it are connected, in Kibana.
 | Adapter | Source | Needs |
 |---|---|---|
 | `googlesheets` | rows of your own [Google Sheets](https://developers.google.com/workspace/sheets/api): the headings name the fields, and a column headed Date, Time or When tells when. Try it with the [example sheet](https://docs.google.com/spreadsheets/d/1KeYKlHpWH9PQ9c4vMHxlSvTXph_E-hj0l0FxKeefQJs/edit?usp=sharing): its ID is `1KeYKlHpWH9PQ9c4vMHxlSvTXph_E-hj0l0FxKeefQJs` and its range `A:F` (the first tab; the same data as [`example.csv`](adapters/googlesheets/example.csv)) | sign-in to Google, and the ID and range of each sheet |
-| `car`, `water` | two Google sheets with their own layout: the costs of a car, and readings of a water meter. Examples of an adapter for one sheet | sign-in to Google |
+| `car` | the costs of a car, from a Google sheet with its own layout. An example of an adapter for one sheet | sign-in to Google |
+| `household` | heating, electricity and water consumption of each month, from [a Google sheet](#a-sheet-for-household) | sign-in to Google, and the ID of the sheet |
 | `expense` | daily expenses by type, from [Expense](https://github.com/samuelmr/expense), a budgeting app you host yourself | the address of its JSON list |
 | `googlecalendar` | [Google Calendar](https://developers.google.com/workspace/calendar), one year ahead too | sign-in to Google |
 | `googlefit` | [Google Fit](https://developers.google.com/fit). Google closes it during 2027 | sign-in to Google |
@@ -33,6 +34,23 @@ in it are connected, in Kibana.
 | `withings` | weight, sleep and activity, from [Withings](https://developer.withings.com/) | sign-in to Withings |
 
 Adapters that no longer work are in the git history, at the tag `retired-adapters`.
+
+### A sheet for `household`
+
+Make the sheet in one of two ways:
+
+- Download Motiva's [Pientalon huoltokirja](https://www.motiva.fi/wp-content/uploads/sites/2/2025/09/Pientalon-huoltokirja-2024.xlsx)
+  (Excel, in Finnish), upload it to Google Drive, open it and choose File → Save as Google Sheets. The
+  Sheets API refuses an Excel file that is only uploaded. The numbers go to the tab `Energia`.
+- Import [`template.csv`](adapters/household/template.csv) into an empty Google sheet. It has only the three
+  blocks, in English, and no numbers. Name the tab `Energia`, or give its name as the range.
+
+Write the consumption of each month, not the readings of the meters. An empty month is left out, and 0 is
+a value. Rows may be added around the blocks, but keep the headings, the units and the names of the months,
+and keep all three blocks even if you don't use them all.
+
+`household` replaces the adapter `water`. The older water readings are still in the index
+`<CORREL8_BASE>-googlesheets-water`.
 
 ## Start
 

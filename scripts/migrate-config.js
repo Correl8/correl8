@@ -20,7 +20,6 @@ const SOURCES = [
   { from: 'tracktime', to: 'tracktime', names: { url: 'url' } },
   { from: 'expense', to: 'expense', names: { url: 'url' } },
   { from: 'googlesheets-car', to: 'car', names: { sheetId: 'sheetID', range: 'range' } },
-  { from: 'googlesheets-water', to: 'water', names: { sheetId: 'sheetID', range: 'range' } },
   { from: 'op-transaction', to: 'op', names: { inputDir: 'inputDir', outputDir: 'outputDir' } },
   { from: 'neurio-appliances', to: 'neurio', names: client },
   { from: 'lastfm-recent', to: 'lastfm', names: { clientId: 'clientId', username: 'username' } },
