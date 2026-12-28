@@ -20,7 +20,8 @@ as_owner() { sudo -u "$OWNER" -H "$@"; }
 use() { # the new link replaces the old one in one step
   as_owner ln -sfn "releases/$1" "$APP/next" &&
     as_owner mv -T "$APP/next" "$APP/current" &&
-    as_owner sh -c "cd '$APP/current' && pm2 startOrRestart ecosystem.config.cjs --update-env && pm2 save" >/dev/null
+    # Deleted and started, not restarted: a restart would keep the folder of the release it began in
+    as_owner sh -c "cd '$APP/current' && { pm2 delete ecosystem.config.cjs >/dev/null 2>&1 || true; } && pm2 start ecosystem.config.cjs && pm2 save" >/dev/null
 }
 
 answers() {
