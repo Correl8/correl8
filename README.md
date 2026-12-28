@@ -45,12 +45,9 @@ Make the sheet in one of two ways:
 - Import [`template.csv`](adapters/household/template.csv) into an empty Google sheet. It has only the three
   blocks, in English, and no numbers. Name the tab `Energia`, or give its name as the range.
 
-Write the consumption of each month, not the readings of the meters. An empty month is left out, and 0 is
-a value. Rows may be added around the blocks, but keep the headings, the units and the names of the months,
-and keep all three blocks even if you don't use them all.
-
-`household` replaces the adapter `water`. The older water readings are still in the index
-`<CORREL8_BASE>-googlesheets-water`.
+Write the consumption of each month. An empty month is left out, and 0 is a value. Rows may be added
+around the blocks, but keep the headings, the units and the names of the months, and keep all three blocks
+even if you don't use them all.
 
 ## Start
 
