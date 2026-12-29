@@ -22,6 +22,7 @@ in it are connected, in Kibana.
 | `expense` | daily expenses by type, from [Expense](https://github.com/samuelmr/expense), a budgeting app you host yourself | the address of its JSON list |
 | `googlecalendar` | [Google Calendar](https://developers.google.com/workspace/calendar), one year ahead too | sign-in to Google |
 | `googlefit` | [Google Fit](https://developers.google.com/fit). Google closes it during 2027 | sign-in to Google |
+| `garmin` | days, sleep, heart rate, Body Battery, VO2 max and activities, from a [Garmin](https://developer.garmin.com/gc-developer-program/personal/personal-api/) watch | an [API key](https://connect.garmin.com/app/settings/personalApiToken), for a year at most |
 | `lastfm` | tracks listened to, from [Last.fm](https://www.last.fm/api). Read the [terms](https://www.last.fm/api/tos) first: they limit what may be stored, and for how long | an API key |
 | `neurio` | electricity consumption, from a [Neurio](https://api.neur.io/docs/) home energy monitor. The maker has ended its support | client ID and secret |
 | `netatmo` | [Netatmo](https://dev.netatmo.com/apidocumentation/weather) weather stations | sign-in to Netatmo |
