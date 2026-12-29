@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLIENT_SETTINGS, ConnectError, Connections, Logger, ownerOf, SettingsError, Store } from '../src/index.js'
+import { CLIENT_SETTINGS, ConnectError, Connections, KEY_SETTINGS, Logger, ownerOf, SettingsError, Store } from '../src/index.js'
 import { fakeFetch, TEST_SECRET } from '../src/testkit.js'
 
 const PROVIDERS = {
@@ -12,6 +12,7 @@ const PROVIDERS = {
     isRevoked: (answer) => answer.status === 401,
   },
   basic: { title: 'Basic', authorizeUrl: 'https://basic.example/auth', tokenUrl: 'https://basic.example/token', clientAuth: 'basic' },
+  keyed: { title: 'Keyed', tokenUrl: 'https://keyed.example/token', key: { help: 'Create one', authorization: (key) => `ApiKey ${key}` } },
 }
 const HOUR = 3600e3
 
@@ -32,7 +33,7 @@ const signIn = async ({ connections }, provider, scopes = ['read']) => {
 
 test('sign-in from the first address to the saved tokens', async () => {
   const world = setup([{ url: 'https://plain.example/token', body: { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 } }])
-  assert.deepEqual(world.connections.status('plain'), { title: 'Plain', configured: true, connected: false, refused: false, scopes: [] })
+  assert.deepEqual(world.connections.status('plain'), { title: 'Plain', signIn: true, configured: true, connected: false, refused: false, scopes: [] })
   const url = new URL(world.connections.authorizeUrl('plain', ['read', 'write']))
   assert.equal(url.searchParams.get('scope'), 'read write')
   assert.equal(url.searchParams.get('redirect_uri'), 'https://me.example/authcallback')
@@ -221,4 +222,78 @@ test('tokens and client secrets are hidden in the log', async () => {
   await signIn(world, 'plain')
   world.log.info('access-1 refresh-1 client-secret my-client')
   assert.equal(world.lines.at(-1), '[hidden] [hidden] [hidden] my-client')
+})
+
+/** A token as Garmin sends it: nothing but a JWT, in plain text. */
+const jwt = (name, exp) => `head.${Buffer.from(JSON.stringify({ name, exp })).toString('base64url')}.sign`
+
+function setupKey(responses, key = 'key-one') {
+  const world = setup(responses)
+  const giveKey = (value) => world.store.saveSettings(ownerOf('keyed'), { key: value }, KEY_SETTINGS)
+  if (key) giveKey(key)
+  const status = () => { const { configured, connected, refused } = world.connections.status('keyed'); return { configured, connected, refused } }
+  return { ...world, giveKey, status, url: 'https://keyed.example/token' }
+}
+
+test('a key is changed into a token, which is used until it ends', async () => {
+  const start = Date.parse('2026-06-15T09:00:00Z') / 1000
+  let n = 0
+  const world = setupKey([{ url: 'https://keyed.example/token', method: 'POST', body: () => `${jwt(++n, start + n * 24 * 3600)}\n` }])
+  assert.deepEqual(world.connections.status('keyed'), { title: 'Keyed', signIn: false, configured: true, connected: true, refused: false, scopes: [] })
+  const first = await world.connections.accessToken('keyed')
+  assert.equal(first, jwt(1, start + 24 * 3600))
+  assert.equal(world.requests[0].headers.get('authorization'), 'ApiKey key-one')
+  world.clock.time += 23 * HOUR
+  assert.equal(await world.connections.accessToken('keyed'), first)
+  assert.equal(world.requests.length, 1)
+  world.clock.time += HOUR - 60e3
+  const second = await world.connections.accessToken('keyed')
+  assert.notEqual(second, first)
+  // and when the source refuses it early
+  assert.notEqual(await world.connections.accessToken('keyed', [], { rejected: second }), second)
+  assert.equal(world.requests.length, 3)
+  world.log.info(`key-one ${second}`)
+  assert.equal(world.lines.at(-1), '[hidden] [hidden]')
+})
+
+test('a key that is refused says so until there is another', async () => {
+  const world = setupKey([
+    { url: 'https://keyed.example/token', status: 401, body: { message: 'quotes key-one' }, times: 1 },
+    { url: 'https://keyed.example/token', body: jwt('good', 4e9) },
+  ])
+  await assert.rejects(world.connections.accessToken('keyed'), (e) => e instanceof ConnectError && /Create a new one/.test(e.message) && !e.message.includes('key-one'))
+  assert.deepEqual(world.status(), { configured: true, connected: false, refused: true })
+  world.giveKey('key-two')
+  assert.deepEqual(world.status(), { configured: true, connected: true, refused: false })
+  assert.equal(await world.connections.accessToken('keyed'), jwt('good', 4e9))
+  assert.equal(world.requests[1].headers.get('authorization'), 'ApiKey key-two')
+})
+
+test('a token of an earlier key is not used', async () => {
+  const world = setupKey([{ url: 'https://keyed.example/token', body: ({ headers }) => jwt(headers.get('authorization'), 4e9) }])
+  const first = await world.connections.accessToken('keyed')
+  world.giveKey('key-two')
+  assert.notEqual(await world.connections.accessToken('keyed'), first)
+})
+
+test('a passing fault, or an answer without a token, doesn\'t condemn the key', async () => {
+  const world = setupKey([
+    { url: 'https://keyed.example/token', status: 503, body: 'busy key-one', times: 1 },
+    { url: 'https://keyed.example/token', body: '<html>maintenance</html>' },
+  ])
+  for (const reason of [/status 503$/, /sent no access token$/]) {
+    await assert.rejects(world.connections.accessToken('keyed'), (e) => !(e instanceof ConnectError) && reason.test(e.message))
+    assert.equal(world.status().refused, false)
+  }
+})
+
+test('disconnecting forgets the key; without one there is no token and never a sign-in', async () => {
+  const world = setupKey([{ url: 'https://keyed.example/token', body: jwt('good', 4e9) }])
+  await world.connections.accessToken('keyed')
+  assert.throws(() => world.connections.authorizeUrl('keyed', []), /has no sign-in/)
+  await world.connections.disconnect('keyed')
+  assert.deepEqual(world.store.settings(ownerOf('keyed')), {})
+  assert.equal(world.store.tokens('keyed'), undefined)
+  assert.deepEqual(world.status(), { configured: false, connected: false, refused: false })
+  await assert.rejects(world.connections.accessToken('keyed'), /API key is missing/)
 })

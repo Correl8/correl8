@@ -1,4 +1,6 @@
 // Services that adapters sign in to. Details checked against the vendors' documentation, 2026-12.
+//
+// One with `key` has no sign-in: the user copies a key from it, and the key is changed into access tokens.
 
 export const PROVIDERS = Object.freeze({
   google: {
@@ -32,5 +34,14 @@ export const PROVIDERS = Object.freeze({
     authorizeUrl: 'https://cloud.ouraring.com/oauth/authorize',
     tokenUrl: 'https://api.ouraring.com/oauth/token',
     isRevoked: (answer) => /already used or revoked/i.test(JSON.stringify(answer)),
+  },
+  // https://developer.garmin.com/gc-developer-program/personal/personal-faq/
+  garmin: {
+    title: 'Garmin',
+    tokenUrl: 'https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token',
+    key: {
+      help: 'Create one at https://connect.garmin.com/app/settings/personalApiToken. Garmin shows it only once, and it expires after a year at most.',
+      authorization: (key) => `ApiKey ${key}`,
+    },
   },
 })

@@ -30,7 +30,7 @@ export default defineAdapter({
 | `id`, `title`, `description` | `id` is the folder name: lower case, digits, hyphens |
 | `kind` | `import` (default), or `receiver` for data that somebody sends here |
 | `settings` | what the user fills in. Types: `string` (default), `text`, `url`, `number`, `boolean`, `select` (with `options`), `path`. Each has a `label`, and may have `help`, `default`, `required`, `secret` |
-| `connection` | `{ provider, scopes }` for a sign-in with OAuth. Providers are in `packages/core/src/providers.js` |
+| `connection` | `{ provider, scopes }` for a sign-in with OAuth, or for a key that the source changes into access tokens (then `scopes` is `[]`). Providers are in `packages/core/src/providers.js` |
 | `indices` | index name → the adapter's own fields. Types are those of Elasticsearch: `keyword`, `text`, `date`, `long`, `float`, `boolean`, `geo_point` … Common fields (`event`, `date_details`, `time_slice`) are added. For fields that the source names, such as the headings of a sheet: `{ numbers: { '*': 'double' } }` gives every field under `numbers` that type |
 | `window` | how much to ask for at a time: `size`, `overlap` (read again, for data that arrives late), `start` (the first time: `30d` ago, or a date), `perRun` (default 20). Without `window`, `import` is called once per run, for sources that keep their own place |
 | `streams(ctx)` | a list of keys, or of `{ key, title, … }`: calendars, devices, endpoints. Each has its own progress, and one that fails doesn't stop the others |

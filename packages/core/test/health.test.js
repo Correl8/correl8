@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import { test } from 'node:test'
-import { CLIENT_SETTINGS, Connections, defineAdapter, describeAdapter, HEALTH, ownerOf, Store } from '../src/index.js'
+import { CLIENT_SETTINGS, Connections, defineAdapter, describeAdapter, HEALTH, KEY_SETTINGS, ownerOf, Store } from '../src/index.js'
 import { TEST_SECRET } from '../src/testkit.js'
 
 const DAY = 86400e3
-const PROVIDERS = { plain: { title: 'Plain', authorizeUrl: 'https://plain.example/auth', tokenUrl: 'https://plain.example/token' } }
+const PROVIDERS = {
+  plain: { title: 'Plain', authorizeUrl: 'https://plain.example/auth', tokenUrl: 'https://plain.example/token' },
+  keyed: { title: 'Keyed', tokenUrl: 'https://keyed.example/token', key: { authorization: (key) => key } },
+}
 
 function setup(overrides = {}) {
   const clock = { time: Date.parse('2026-06-15T09:00:00Z') }
@@ -113,4 +117,13 @@ test('sign-in: first the client, then the connection, then the scopes', () => {
   assert.deepEqual(health(), ['paused', ''])
   store.saveTokens('plain', { ...store.tokens('plain'), refused: true })
   assert.deepEqual(health(), ['unconfigured', 'Plain no longer accepts the sign-in. Connect it again.'])
+})
+
+test('a key instead of a sign-in', () => {
+  const { store, health } = setup({ settings: {}, connection: { provider: 'keyed', scopes: [] } })
+  assert.deepEqual(health(), ['unconfigured', 'Keyed: the API key is missing'])
+  store.saveSettings(ownerOf('keyed'), { key: 'k' }, KEY_SETTINGS)
+  assert.deepEqual(health(), ['paused', ''])
+  store.saveTokens('keyed', { keyHash: crypto.createHash('sha256').update('k').digest('hex'), refused: true })
+  assert.deepEqual(health(), ['unconfigured', "Keyed doesn't accept the API key. Create a new one."])
 })

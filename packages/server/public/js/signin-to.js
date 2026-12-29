@@ -3,9 +3,9 @@ import { post } from './api.js'
 
 const KEY = 'signin' // where the user came from, until the provider sends the browser back
 
-export function connectionState({ configured, connected, refused }) {
-  if (!configured) return { label: 'No client ID and secret', icon: 'unconfigured', tone: 'unconfigured' }
-  if (refused) return { label: 'Sign-in withdrawn', icon: 'failing', tone: 'failing' }
+export function connectionState({ signIn, configured, connected, refused }) {
+  if (!configured) return { label: signIn ? 'No client ID and secret' : 'No API key', icon: 'unconfigured', tone: 'unconfigured' }
+  if (refused) return { label: signIn ? 'Sign-in withdrawn' : 'Key not accepted', icon: 'failing', tone: 'failing' }
   return connected ? { label: 'Connected', icon: 'ok', tone: 'ok' } : { label: 'Not connected', icon: 'failing', tone: 'stale' }
 }
 

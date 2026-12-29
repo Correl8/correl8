@@ -32,6 +32,15 @@ test('only missing fields are added to an existing index', () => {
   assert.deepEqual(missingFields(wanted, wanted), {})
 })
 
+test('an object that has no fields yet is still an object', () => {
+  const wanted = createMapping({ demo: { empty: { '*': 'double' }, later: { a: 'long' } } })
+  const existing = structuredClone(wanted)
+  existing.demo.properties.empty = { type: 'object' }
+  assert.deepEqual(missingFields(wanted, existing), {})
+  existing.demo.properties.later = { type: 'object' }
+  assert.deepEqual(missingFields(wanted, existing), { demo: { properties: { later: { properties: { a: { type: 'long' } } } } } })
+})
+
 test('a field that is a value here and an object there is an error', () => {
   const [wanted, old] = [createMapping({ demo: { month: { number: 'long' } } }), createMapping({ demo: { month: 'long' } })]
   assert.throws(() => missingFields(wanted, old), /demo\.month is of type long in the index, but has to be an object/)

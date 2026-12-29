@@ -83,6 +83,9 @@ export function createMapping(fields = {}) {
   return properties
 }
 
+// Elasticsearch describes an object without any fields yet as { type: 'object' }
+const isObject = ({ type, properties }) => Boolean(properties) || type === 'object'
+
 /**
  * What to add to an index that exists. The type of an existing field can't be changed, so those
  * are left alone, except for the length limit, which can be.
@@ -93,8 +96,8 @@ export function missingFields(wanted, existing = {}, path = '') {
   for (const [name, spec] of Object.entries(wanted)) {
     const old = existing[name]
     const here = path + name
-    if (old && Boolean(spec.properties) !== Boolean(old.properties)) {
-      const kind = ({ type, properties }) => (properties ? 'an object' : `of type ${type}`)
+    if (old && isObject(spec) !== isObject(old)) {
+      const kind = (one) => (isObject(one) ? 'an object' : `of type ${one.type}`)
       throw new SettingsError(`The field ${here} is ${kind(old)} in the index, but has to be ${kind(spec)}. Reindex into a new index first.`)
     }
     if (!old) {

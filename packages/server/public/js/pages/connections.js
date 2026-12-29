@@ -1,4 +1,4 @@
-// The services that adapters sign in to: client ID and secret, and the sign-in itself.
+// The services that adapters sign in to: client ID and secret, and the sign-in itself. Or a key, and nothing else.
 import { get, put, remove } from '../api.js'
 import { actionButton, copyable, h, setText, state } from '../dom.js'
 import { settingsForm } from '../fields.js'
@@ -42,13 +42,15 @@ function resultOf(query, all) {
 
 function connectionPanel({ connection: first, titleOf, signal }) {
   let connection = first
-  const { provider, title } = connection
+  const { provider, title, signIn } = connection
   const path = `/connections/${encodeURIComponent(provider)}`
   const users = connection.adapters.map(titleOf)
   const headingId = `connection-${provider}`
 
   const status = h('p', { role: 'status' })
-  const refusal = h('p', null, `${title} no longer accepts the sign-in. What uses it can't import until you connect again.`)
+  const refusal = h('p', null, signIn
+    ? `${title} no longer accepts the sign-in. What uses it can't import until you connect again.`
+    : `${title} doesn't accept the API key. It may have expired. Create a new one and replace it here.`)
   const connect = actionButton({ label: 'Connect', busyLabel: 'Connecting…' }, async () => {
     try {
       await signInTo(provider, undefined, signal)
@@ -59,14 +61,17 @@ function connectionPanel({ connection: first, titleOf, signal }) {
   const disconnect = actionButton({ label: 'Disconnect', busyLabel: 'Disconnecting…' }, async () => {
     const sure = await ask({
       title: `Disconnect ${title}?`,
-      text: `${users.length ? `${list(users)} can't import until you connect again.` : 'No adapter uses it now.'} Data that is stored already stays.`,
+      text: `${users.length ? `${list(users)} can't import until you ${signIn ? 'connect again' : 'give a key again'}.` : 'No adapter uses it now.'} Data that is stored already stays.`,
       yes: 'Disconnect',
     })
     if (!sure) return
     try {
       connection = await remove(path, { signal })
       update()
-      connect.focus()
+      if (signIn) return connect.focus()
+      form.update(connection.settings)
+      client.open = true
+      client.querySelector('input')?.focus()
     } catch (error) {
       warnOf(error)
     }
@@ -82,11 +87,13 @@ function connectionPanel({ connection: first, titleOf, signal }) {
     },
   })
   // Needed once, when the service is new here. Later it would only be in the way.
-  const client = h('details', { class: 'client', open: !connection.configured && users.length > 0 },
-    h('summary', null, 'Client ID and secret'),
-    h('p', null, `Register Correl8 as an application in the developer pages of ${title}. Give it this redirect address:`),
-    copyable(connection.redirectUri, `the redirect address for ${title}`),
-    h('p', null, 'You get a client ID and a secret there. Copy them here.'),
+  const client = h('details', { class: 'client', open: (!connection.configured || (!signIn && connection.refused)) && users.length > 0 },
+    h('summary', null, signIn ? 'Client ID and secret' : 'API key'),
+    ...(signIn ? [
+      h('p', null, `Register Correl8 as an application in the developer pages of ${title}. Give it this redirect address:`),
+      copyable(connection.redirectUri, `the redirect address for ${title}`),
+      h('p', null, 'You get a client ID and a secret there. Copy them here.'),
+    ] : []),
     form.element)
   const permissions = h('ul')
   const granted = h('details', null, h('summary', null, 'Permissions'), permissions)
@@ -101,9 +108,9 @@ function connectionPanel({ connection: first, titleOf, signal }) {
     }
     if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connected || refused ? 'Connect again' : 'Connect')
     connect.setAttribute('aria-label', `${connect.textContent}: ${title}`)
-    connect.hidden = !configured
+    connect.hidden = !signIn || !configured
     connect.classList.toggle('primary', !connected && users.length > 0)
-    disconnect.hidden = !connected
+    disconnect.hidden = signIn ? !connected : !configured
     disconnect.setAttribute('aria-label', `Disconnect: ${title}`)
     granted.hidden = !connected || !connection.scopes.length
     permissions.replaceChildren(...connection.scopes.map((scope) => h('li', null, scope)))

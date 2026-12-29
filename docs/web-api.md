@@ -34,7 +34,8 @@ For the web interface in `packages/server/public`. JSON in and out, dates as ISO
     { name: 'key', type: 'string', label: 'API key', help: '…', required: true, secret: true, set: true },
     { name: 'unit', type: 'select', label: 'Unit', options: [{ value: 'kg', label: 'kg' }], value: 'kg', default: 'kg' },
   ],
-  connection: { provider: 'withings', title: 'Withings', configured: true, connected: true, refused: false },   // or null
+  connection: { provider: 'withings', title: 'Withings', signIn: true, configured: true, connected: true, refused: false },   // or null
+  // signIn: false if the provider has no sign-in in the browser, but a key that the user copies from it.
   // refused: the provider no longer accepts the sign-in, so connected is false. The user has to connect again.
   periods: true,           // false: it reads everything each time, or only what has changed, so there are no dates to choose
   suggestedCron: '40 * * * *',
@@ -55,10 +56,10 @@ A run is `running`, `ok`, `partial` (something was stored, something failed) or 
 
 | | |
 |---|---|
-| `GET /api/connections` | `[{ provider, title, configured, connected, refused, scopes, settings: [as above], adapters: ['googlecalendar', …], redirectUri }]` |
-| `PUT /api/connections/:provider/settings` | `{ clientId, clientSecret }` → the connection |
-| `POST /api/connections/:provider/signin` | `{ adapter? }` → `{ url }`: send the browser there. Asks for the permissions of the adapter, or of all that use the provider |
-| `DELETE /api/connections/:provider` | forgets the sign-in → the connection |
+| `GET /api/connections` | `[{ provider, title, signIn, configured, connected, refused, scopes, settings: [as above], adapters: ['googlecalendar', …], redirectUri }]` |
+| `PUT /api/connections/:provider/settings` | `{ clientId, clientSecret }`, or `{ key }` if `signIn` is false → the connection. A key is tried at once, so `refused` tells if it is wrong |
+| `POST /api/connections/:provider/signin` | `{ adapter? }` → `{ url }`: send the browser there. Asks for the permissions of the adapter, or of all that use the provider. `400` if `signIn` is false |
+| `DELETE /api/connections/:provider` | forgets the sign-in, or the key → the connection |
 | `GET /authcallback` | the provider sends the browser here; goes on to `/#/connections?connected=google` or `?error=…` |
 
 ## Receivers

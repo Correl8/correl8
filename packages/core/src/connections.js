@@ -1,4 +1,4 @@
-// Sign-in with OAuth 2. One connection per provider, shared by all adapters that use it.
+// Sign-in with OAuth 2, or with a key. One connection per provider, shared by all adapters that use it.
 import crypto from 'node:crypto'
 import { ConnectError, SettingsError } from './errors.js'
 import { createHttp } from './http.js'
@@ -7,10 +7,15 @@ const SIGNIN_TTL = 15 * 60e3
 const REFRESH_LOCK_TTL = 60e3
 const EXPIRY_MARGIN = 2 * 60e3 // a token this close to its end may expire on the way
 
-/** What every provider needs, whoever it is. */
+/** What every provider with a sign-in needs, whoever it is. */
 export const CLIENT_SETTINGS = Object.freeze({
   clientId: { type: 'string', label: 'Client ID', required: true },
   clientSecret: { type: 'string', label: 'Client secret', required: true, secret: true },
+})
+
+/** What a provider needs that gives the user a key instead. */
+export const KEY_SETTINGS = Object.freeze({
+  key: { type: 'string', label: 'API key', required: true, secret: true },
 })
 
 export const ownerOf = (provider) => `@${provider}`
@@ -50,6 +55,12 @@ export class Connections {
     return provider
   }
 
+  /** The settings to ask the user for. They are stored with ownerOf(id). */
+  settingsOf(id) {
+    const { key } = this.#provider(id)
+    return key ? { key: { ...KEY_SETTINGS.key, help: key.help } } : CLIENT_SETTINGS
+  }
+
   #client(id) {
     const { clientId, clientSecret } = this.#store.settings(ownerOf(id))
     if (!clientId || !clientSecret) {
@@ -59,13 +70,21 @@ export class Connections {
     return { clientId, clientSecret }
   }
 
-  /** @returns {{title: string, configured: boolean, connected: boolean, refused: boolean, scopes: string[]}} */
+  /**
+   * signIn: is there a sign-in in the browser? Otherwise the key is all it takes.
+   * @returns {{title: string, signIn: boolean, configured: boolean, connected: boolean, refused: boolean, scopes: string[]}}
+   */
   status(id, wanted = []) {
-    const { title } = this.#provider(id)
-    const { clientId, clientSecret } = this.#store.settings(ownerOf(id))
+    const { title, key: usesKey } = this.#provider(id)
+    const { clientId, clientSecret, key } = this.#store.settings(ownerOf(id))
     const tokens = this.#store.tokens(id)
+    if (usesKey) {
+      const refused = Boolean(key && tokens?.refused && tokens.keyHash === hashOf(key))
+      return { title, signIn: false, configured: Boolean(key), connected: Boolean(key) && !refused, refused, scopes: [] }
+    }
     return {
       title,
+      signIn: true,
       configured: Boolean(clientId && clientSecret),
       connected: Boolean(tokens?.refreshToken || tokens?.accessToken) && !tokens.refused && !missingScopes(tokens, wanted).length,
       refused: Boolean(tokens?.refused), // the provider has withdrawn it
@@ -76,6 +95,7 @@ export class Connections {
   /** The address where the user gives permission. Permissions given before are asked for again. */
   authorizeUrl(id, scopes, returnTo) {
     const provider = this.#provider(id)
+    if (provider.key) throw new SettingsError(`${provider.title} has no sign-in. It needs a key.`)
     const { clientId } = this.#client(id)
     const state = crypto.randomBytes(24).toString('base64url')
     const all = [...new Set([...(this.#store.tokens(id)?.scopes ?? []), ...scopes])]
@@ -125,8 +145,11 @@ export class Connections {
   }
 
   async disconnect(id) {
-    this.#provider(id)
-    await this.#locked(id, () => this.#store.deleteTokens(id))
+    const { key } = this.#provider(id)
+    await this.#locked(id, () => {
+      if (key) this.#store.saveSettings(ownerOf(id), { key: null }, KEY_SETTINGS)
+      this.#store.deleteTokens(id)
+    })
   }
 
   /**
@@ -160,15 +183,15 @@ export class Connections {
    * @param {{rejected?: string, signal?: AbortSignal}} [options] rejected: a token the source refused
    */
   async accessToken(id, scopes = [], { rejected, signal } = {}) {
-    const { title } = this.#provider(id)
+    const { title, key } = this.#provider(id)
+    if (key) return this.#keyToken(id, { rejected, signal })
     const usable = () => {
       const tokens = this.#store.tokens(id)
       if (!tokens) throw new ConnectError(`${title} isn't connected`)
       const missing = missingScopes(tokens, scopes)
       if (missing.length) throw new ConnectError(`${title} has to be connected again to allow ${missing.join(', ')}`)
       this.#log?.hide(tokens.accessToken, tokens.refreshToken)
-      const fresh = tokens.accessToken && tokens.accessToken !== rejected &&
-        (!tokens.expires || tokens.expires - EXPIRY_MARGIN > this.#store.now())
+      const fresh = tokens.accessToken && tokens.accessToken !== rejected && this.#lasts(tokens)
       return { tokens, fresh }
     }
 
@@ -191,6 +214,55 @@ export class Connections {
       this.#store.saveTokens(id, { ...tokens, ...renewed, refused: undefined })
       return renewed.accessToken
     }, { signal }))
+  }
+
+  #lasts({ expires }) {
+    return !expires || expires - EXPIRY_MARGIN > this.#store.now()
+  }
+
+  /** An access token for the key. There is nothing to refresh: when one ends, the key gives another. */
+  async #keyToken(id, { rejected, signal }) {
+    const { title } = this.#provider(id)
+    const current = () => {
+      const { key } = this.#store.settings(ownerOf(id))
+      if (!key) throw new ConnectError(`${title}: the API key is missing`)
+      const tokens = this.#store.tokens(id)
+      this.#log?.hide(key, tokens?.accessToken)
+      // The user may have given another key since
+      const fresh = tokens?.accessToken && tokens.accessToken !== rejected && tokens.keyHash === hashOf(key) && this.#lasts(tokens)
+      return { key, token: fresh ? tokens.accessToken : undefined }
+    }
+
+    const { token } = current()
+    if (token) return token
+
+    return this.#track(this.#locked(id, async () => {
+      const { key, token: another } = current() // somebody else may have got it while we waited
+      if (another) return another
+      const keyHash = hashOf(key)
+      try {
+        const tokens = await this.#exchangeKey(id, key)
+        this.#store.saveTokens(id, { ...tokens, keyHash })
+        return tokens.accessToken
+      } catch (error) {
+        // Shown to the user until there is another key, or until it works after all
+        if (error instanceof ConnectError) this.#store.saveTokens(id, { keyHash, refused: true })
+        throw error
+      }
+    }, { signal }))
+  }
+
+  /** The answer is the token itself, a JWT, which tells when it ends. */
+  async #exchangeKey(id, key) {
+    const { title, tokenUrl, key: { authorization } } = this.#provider(id)
+    const response = await this.#http.fetch(tokenUrl, { method: 'POST', headers: { accept: '*/*', authorization: authorization(key) } })
+    const accessToken = (await response.text()).trim()
+    if ([401, 403].includes(response.status)) throw new ConnectError(`${title} doesn't accept the API key. It may have expired. Create a new one.`)
+    if (!response.ok) throw new Error(`${title} answered a request for an access token with status ${response.status}`)
+    const expires = endOf(accessToken)
+    if (!expires) throw new Error(`${title} sent no access token`)
+    this.#log?.hide(accessToken)
+    return { accessToken, expires }
   }
 
   async #requestTokens(id, grant) {
@@ -232,6 +304,18 @@ export class Connections {
       expires: body.expires_in ? this.#store.now() + Number(body.expires_in) * 1000 : null,
       ...grantedScopes(body.scope),
     }
+  }
+}
+
+const hashOf = (key) => crypto.createHash('sha256').update(key).digest('hex')
+
+/** When a JWT ends, in ms. Undefined if it isn't one. */
+function endOf(token) {
+  try {
+    const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+    return Number.isFinite(exp) ? exp * 1000 : undefined
+  } catch {
+    return undefined
   }
 }
 

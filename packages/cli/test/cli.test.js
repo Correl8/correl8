@@ -154,6 +154,19 @@ test('connect: client, permission, pasted address', async () => {
   assert.ok(world.lines.out.some((l) => l.includes('https://me.example/authcallback')))
 })
 
+test('connect: a key instead of a sign-in is tried at once', async () => {
+  const garmin = { settings: {}, connection: { provider: 'garmin', scopes: [] } }
+  const url = 'https://personal.connectapi.garmin.com/'
+  const token = `a.${Buffer.from('{"exp":4000000000}').toString('base64url')}.c`
+  const good = setup(garmin, { answers: ['invented-key'], responses: [{ url, method: 'POST', body: token }] })
+  assert.equal(await good.run('connect', 'demo'), EXIT.ok, good.lines.err.join())
+  assert.deepEqual(good.asked, [['API key: ', true]])
+  assert.equal(good.store.tokens('garmin').accessToken, token)
+  const wrong = setup(garmin, { answers: ['invented-key'], responses: [{ url, status: 401, body: {} }] })
+  assert.equal(await wrong.run('connect', 'demo'), EXIT.usage)
+  assert.match(wrong.lines.err[0], /doesn't accept the API key/)
+})
+
 test('schedule on needs settings; list and status tell how things are', async () => {
   const { run, store, lines } = setup()
   assert.equal(await run('schedule', 'demo', 'on'), EXIT.usage)

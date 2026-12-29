@@ -174,7 +174,7 @@ function adviceFor(adapter) {
 }
 
 function connectionPanel(page) {
-  const { title, provider } = page.adapter.connection
+  const { title, provider, signIn } = page.adapter.connection
   const status = h('p')
   const connect = actionButton({ label: 'Connect', busyLabel: 'Connecting…' }, async () => {
     try {
@@ -183,7 +183,9 @@ function connectionPanel(page) {
       warnOf(error)
     }
   })
-  const missing = h('p', null, `Signing in needs a client ID and secret from ${title}. `, h('a', { href: '#/connections' }, 'Add them'))
+  const missing = signIn
+    ? h('p', null, `Signing in needs a client ID and secret from ${title}. `, h('a', { href: '#/connections' }, 'Add them'))
+    : h('p', null, `This needs an API key from ${title}. `, h('a', { href: '#/connections' }, 'Add it'))
   const all = h('a', { href: '#/connections' }, 'All connections')
   return {
     element: panel('Connection', status, missing, h('div', { class: 'buttons' }, connect, all)),
@@ -196,7 +198,7 @@ function connectionPanel(page) {
         status.replaceChildren(h('span', { class: 'connection-name' }, title), state(shown, shown.tone))
       }
       missing.hidden = configured
-      connect.hidden = !configured
+      connect.hidden = !signIn || !configured
       all.hidden = !configured
       if (connect.getAttribute('aria-disabled') !== 'true') setText(connect, connected || refused ? 'Connect again' : `Connect ${title}`)
       connect.classList.toggle('primary', !connected)

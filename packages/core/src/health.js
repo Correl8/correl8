@@ -67,8 +67,10 @@ function missing(adapter, { store, connections }) {
     if (!adapter.connection) return undefined
     const { provider, scopes } = adapter.connection
     const status = connections.status(provider, scopes)
-    if (!status.configured) return `${status.title}: the client ID and secret are missing`
-    if (status.refused) return `${status.title} no longer accepts the sign-in. Connect it again.`
+    if (!status.configured) return `${status.title}: the ${status.signIn ? 'client ID and secret are' : 'API key is'} missing`
+    if (status.refused) {
+      return status.signIn ? `${status.title} no longer accepts the sign-in. Connect it again.` : `${status.title} doesn't accept the API key. Create a new one.`
+    }
     return status.connected ? undefined : `Not connected to ${status.title}`
   } catch (error) {
     return describeError(error)

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import {
-  CLIENT_SETTINGS, describeAdapter, describeError, loadAdapters, LockedError, Logger, ownerOf, parseSettings, runAdapter,
+  describeAdapter, describeError, loadAdapters, LockedError, Logger, ownerOf, parseSettings, runAdapter,
   setup, SettingsError,
 } from 'correl8'
 import { parsePeriod } from './dates.js'
@@ -23,7 +23,7 @@ const USAGE = `Usage: correl8 <command>
       --from, --to           import this period instead (YYYY-MM-DD, both days included)
       --again                forget what has been read and begin from the beginning; for adapters without periods
   settings <adapter>         ask for the settings, or set them with --set name=value
-  connect <adapter>          sign in to the service the adapter reads
+  connect <adapter>          sign in to the service the adapter reads, or give its key
   schedule <adapter> on|off  switch the scheduled import on or off
       --cron "15 * * * *"    and choose when
   init <adapter>             create the indices, or add new fields to them
@@ -204,10 +204,17 @@ async function fillIn({ schema, owner, store, values, ask, out }) {
 async function connect({ adapter, store, connections, values, ask, out }) {
   if (!adapter.connection) throw new UsageError(`${adapter.title} needs no sign-in`)
   const { provider, scopes } = adapter.connection
-  if (!connections.status(provider).configured) {
+  const { signIn, configured } = connections.status(provider)
+  if (!signIn) {
+    await fillIn({ schema: connections.settingsOf(provider), owner: ownerOf(provider), store, values, ask, out })
+    await connections.accessToken(provider) // fails if the key is wrong
+    out('Connected.')
+    return
+  }
+  if (!configured) {
     out(`${connections.status(provider).title} has to know this Correl8 first. Create a client in its developer console with the address`)
     out(`  ${connections.redirectUri}`)
-    await fillIn({ schema: CLIENT_SETTINGS, owner: ownerOf(provider), store, values, ask, out })
+    await fillIn({ schema: connections.settingsOf(provider), owner: ownerOf(provider), store, values, ask, out })
   }
   out('Open this address and give permission:\n')
   out(`${connections.authorizeUrl(provider, scopes)}\n`)

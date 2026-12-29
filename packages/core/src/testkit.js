@@ -27,7 +27,7 @@ export class MemoryElastic {
       create: async ({ index, mappings }) => {
         this.stores.set(index, { properties: structuredClone(mappings.properties), templates: mappings.dynamic_templates, docs: new Map() })
       },
-      getMapping: async ({ index }) => ({ [index]: { mappings: { properties: get(index).properties, ...(get(index).templates && { dynamic_templates: get(index).templates }) } } }),
+      getMapping: async ({ index }) => ({ [index]: { mappings: { properties: asReturned(get(index).properties), ...(get(index).templates && { dynamic_templates: get(index).templates }) } } }),
       putMapping: async ({ index, properties, dynamic_templates: templates }) => {
         merge(get(index).properties, structuredClone(properties))
         if (templates) get(index).templates = structuredClone(templates)
@@ -98,6 +98,14 @@ function matches(doc, clause, id) {
     const time = Date.parse(at(doc, field))
     return (!gte || time >= Date.parse(gte)) && (!lt || time < Date.parse(lt)) && (!lte || time <= Date.parse(lte))
   })
+}
+
+// Elasticsearch doesn't return empty properties
+function asReturned(properties) {
+  return Object.fromEntries(Object.entries(properties).map(([name, field]) => {
+    if (!field.properties) return [name, field]
+    return [name, Object.keys(field.properties).length ? { ...field, properties: asReturned(field.properties) } : { type: 'object' }]
+  }))
 }
 
 function merge(target, source) {

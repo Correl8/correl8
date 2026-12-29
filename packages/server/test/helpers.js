@@ -13,7 +13,7 @@ export const PASSWORD = 'correct horse battery'
 const PASSWORD_HASH = await hashPassword(PASSWORD) // once: it is slow on purpose
 export const SECRETS = {
   key: 'very-secret-key-1', clientSecret: 'client-secret-2', token: 'phone-token-3-long-enough',
-  accessToken: 'access-token-4', refreshToken: 'refresh-token-5',
+  accessToken: 'access-token-4', refreshToken: 'refresh-token-5', watchKey: 'watch-key-6',
 }
 
 const indices = { demo: { demo: { value: 'long' } } }
@@ -46,6 +46,7 @@ export function createAdapters() {
 }
 
 const PROVIDERS = { fake: { title: 'Fake', authorizeUrl: 'https://fake.example/auth', tokenUrl: 'https://fake.example/token' } }
+const KEYED = { keyed: { title: 'Keyed', tokenUrl: 'https://keyed.example/token', key: { help: 'Create one', authorization: (key) => `ApiKey ${key}` } } }
 
 /** Stands in for the scheduler: remembers what it was asked. */
 export function fakeScheduler() {
@@ -60,17 +61,18 @@ export function fakeScheduler() {
   }
 }
 
-export async function createWorld(t, { responses = [], url = 'http://correl8.example', redirectUri = `${url}/authcallback`, scheduler = fakeScheduler(), ...options } = {}) {
+export async function createWorld(t, { responses = [], url = 'http://correl8.example', redirectUri = `${url}/authcallback`, scheduler = fakeScheduler(), extraAdapters = [], ...options } = {}) {
   const clock = { time: Date.parse('2026-06-15T12:00:00+03:00') }
   const now = () => clock.time
   const lines = []
   const log = new Logger({ level: 'debug', write: (level, line) => lines.push(`${level} ${line}`) })
   const store = new Store({ file: ':memory:', secretKey: TEST_SECRET, now })
   const source = fakeFetch(responses)
-  const connections = new Connections({ store, providers: PROVIDERS, redirectUri, fetch: source.fetch, log, delay: 1 })
+  const connections = new Connections({ store, providers: { ...PROVIDERS, ...KEYED }, redirectUri, fetch: source.fetch, log, delay: 1 })
   const elastic = new MemoryElastic()
   const correl8 = new Correl8({ base: 'test', client: elastic, retryDelay: 1 })
   const adapters = createAdapters()
+  for (const adapter of extraAdapters) adapters.set(adapter.id, adapter)
   const user = store.saveUser({ name: 'Samuel', password: PASSWORD_HASH })
   const app = createApp({ adapters, store, correl8, connections, log, url, scheduler, now, ...options })
   const server = await new Promise((resolve) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CipherError, LockedError } from 'correl8'
+import { CipherError, defineAdapter, LockedError } from 'correl8'
 import { createWorld, SECRETS } from './helpers.js'
 
 test('the list of adapters', async (t) => {
@@ -43,7 +43,7 @@ test('the details of an adapter', async (t) => {
   assert.equal(body.suggestedCron, '15 * * * *')
   assert.ok(!('receiveUrl' in body))
 
-  assert.deepEqual((await call('GET', '/api/adapters/calendar')).body.connection, { provider: 'fake', title: 'Fake', configured: true, connected: true, refused: false })
+  assert.deepEqual((await call('GET', '/api/adapters/calendar')).body.connection, { provider: 'fake', title: 'Fake', signIn: true, configured: true, connected: true, refused: false })
   assert.equal(body.periods, false)
   assert.equal((await call('GET', '/api/adapters/sheets')).body.connection.connected, false, 'its permission is missing')
   for (const id of ['nothing', 'constructor', '__proto__']) assert.equal((await call('GET', `/api/adapters/${id}`)).status, 404)
@@ -198,7 +198,7 @@ test('a sign-in from the first click to the saved tokens', async (t) => {
   })
   const call = world.signIn()
   assert.deepEqual((await call('GET', '/api/connections')).body, [{
-    provider: 'fake', title: 'Fake', configured: false, connected: false, refused: false, scopes: [],
+    provider: 'fake', title: 'Fake', signIn: true, configured: false, connected: false, refused: false, scopes: [],
     settings: [
       { name: 'clientId', type: 'string', label: 'Client ID', required: true, secret: false, value: null },
       { name: 'clientSecret', type: 'string', label: 'Client secret', required: true, secret: true, set: false },
@@ -240,6 +240,36 @@ test('a sign-in from the first click to the saved tokens', async (t) => {
   for (const [method, path] of [['PUT', 'nothing/settings'], ['POST', 'nothing/signin'], ['DELETE', 'constructor']]) {
     assert.equal((await call(method, `/api/connections/${path}`, {})).status, 404)
   }
+})
+
+test('a key is tried when it is saved, and disconnecting forgets it', async (t) => {
+  const token = `a.${Buffer.from('{"exp":4000000000}').toString('base64url')}.c`
+  const world = await createWorld(t, {
+    extraAdapters: [defineAdapter({ id: 'watch', title: 'Watch', indices: { watch: { n: 'long' } }, connection: { provider: 'keyed', scopes: [] }, import: async () => {} })],
+    responses: [
+      { url: 'https://keyed.example/token', status: 401, body: { message: SECRETS.watchKey }, times: 1 },
+      { url: 'https://keyed.example/token', status: 503, body: SECRETS.watchKey, times: 1 },
+      { url: 'https://keyed.example/token', body: token },
+    ],
+  })
+  const call = world.signIn()
+  const state = ({ configured, connected, refused }) => [configured, connected, refused]
+  const save = async () => (await call('PUT', '/api/connections/keyed/settings', { key: SECRETS.watchKey })).body
+  const before = (await call('GET', '/api/connections')).body.find(({ provider }) => provider === 'keyed')
+  assert.equal(before.signIn, false)
+  assert.deepEqual(before.settings, [{ name: 'key', type: 'string', label: 'API key', help: 'Create one', required: true, secret: true, set: false }])
+  assert.deepEqual(state(before), [false, false, false])
+  assert.deepEqual(state(await save()), [true, false, true])
+  assert.match((await call('GET', '/api/adapters/watch')).body.message, /doesn't accept the API key/)
+  // the service is down: that says nothing about the key
+  await call('DELETE', '/api/connections/keyed')
+  assert.deepEqual(state(await save()), [true, true, false])
+  assert.deepEqual(state(await save()), [true, true, false])
+  assert.equal(world.store.tokens('keyed').accessToken, token)
+  assert.match((await call('POST', '/api/connections/keyed/signin', {})).body.error, /has no sign-in/)
+  assert.ok((await call('PUT', '/api/connections/keyed/settings', { clientId: 'x' })).body.fields.clientId)
+  assert.deepEqual(state((await call('DELETE', '/api/connections/keyed')).body), [false, false, false])
+  assert.deepEqual(world.store.settings('@keyed'), {})
 })
 
 test('a sign-in that fails tells why, without secrets', async (t) => {

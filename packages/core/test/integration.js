@@ -38,6 +38,15 @@ test('a new index takes documents, large originals included', async () => {
   assert.equal(await correl8.newest('missing'), undefined)
 })
 
+test('an object without fields yet, and numbers that begin round', async () => {
+  const numbers = { demo: { empty: { '*': 'double' }, sizes: { name: 'keyword', '*': 'double' } } }
+  assert.equal(await correl8.ensureIndex('numbers', numbers), 'created')
+  await correl8.indexAll('numbers', [{ id: 'a', source: doc('2026-12-25T13:07:00+02:00', { empty: {}, sizes: { name: 'x', height: 3 } }) }])
+  assert.equal(await correl8.ensureIndex('numbers', numbers), 'unchanged')
+  const [{ mappings }] = Object.values(await raw.indices.getMapping({ index: `${base}-numbers` }))
+  assert.equal(mappings.properties.demo.properties.sizes.properties.height.type, 'double')
+})
+
 test('an index with the old mapping, behind an alias, is extended', async () => {
   const old = `reindexed-v8-${base}-old`
   await raw.indices.create({

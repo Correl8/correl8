@@ -1,5 +1,5 @@
 // The last check before a text goes out: errors come from many places, and one could quote a secret.
-import { CLIENT_SETTINGS, Logger, ownerOf } from 'correl8'
+import { CLIENT_SETTINGS, KEY_SETTINGS, Logger, ownerOf } from 'correl8'
 
 /** Returns a function that hides every secret stored for these adapters. */
 export function createCleaner({ store, log, adapters }) {
@@ -19,7 +19,7 @@ export function createCleaner({ store, log, adapters }) {
   for (const { id, settings, connection } of adapters) {
     hide(() => secretsOf(id, settings))
     if (!connection) continue
-    hide(() => secretsOf(ownerOf(connection.provider), CLIENT_SETTINGS))
+    hide(() => secretsOf(ownerOf(connection.provider), { ...CLIENT_SETTINGS, ...KEY_SETTINGS }))
     hide(() => {
       const { accessToken, refreshToken } = store.tokens(connection.provider) ?? {}
       return [accessToken, refreshToken]

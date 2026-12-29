@@ -1,6 +1,6 @@
 // The JSON API of the web interface. See docs/web-api.md.
 import express from 'express'
-import { CipherError, CLIENT_SETTINGS, describeAdapter, LockedError, ownerOf, parseSettings } from 'correl8'
+import { CipherError, ConnectError, describeAdapter, LockedError, ownerOf, parseSettings } from 'correl8'
 import { parseCron } from './scheduler.js'
 import { createCleaner } from './secrets.js'
 
@@ -49,7 +49,7 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
   }
 
   function statusOf(provider, scopes) {
-    return readable(() => connections.status(provider, scopes), { title: provider, configured: false, connected: false, refused: false, scopes: [] })
+    return readable(() => connections.status(provider, scopes), { title: provider, signIn: !connections.settingsOf(provider).key, configured: false, connected: false, refused: false, scopes: [] })
   }
 
   // A run whose process died stays "running" in the store until the next one
@@ -74,11 +74,11 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
 
   function details(adapter) {
     const { provider, scopes } = adapter.connection ?? {}
-    const { title, configured, connected, refused } = provider ? statusOf(provider, scopes) : {}
+    const { title, signIn, configured, connected, refused } = provider ? statusOf(provider, scopes) : {}
     return {
       ...summary(adapter),
       settings: describeSettings(adapter.id, adapter.settings),
-      connection: provider ? { provider, title, configured, connected, refused } : null,
+      connection: provider ? { provider, title, signIn, configured, connected, refused } : null,
       periods: Boolean(adapter.window),
       suggestedCron: adapter.schedule,
       ...(adapter.kind === 'receiver' && { receiveUrl: new URL(`/receive/${adapter.id}`, url).href }),
@@ -86,10 +86,10 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
   }
 
   function connection(provider) {
-    const { title, configured, connected, refused, scopes } = statusOf(provider)
+    const { title, signIn, configured, connected, refused, scopes } = statusOf(provider)
     return {
-      provider, title, configured, connected, refused, scopes,
-      settings: describeSettings(ownerOf(provider), CLIENT_SETTINGS),
+      provider, title, signIn, configured, connected, refused, scopes,
+      settings: describeSettings(ownerOf(provider), connections.settingsOf(provider)),
       adapters: providers.get(provider).map((adapter) => adapter.id),
       redirectUri: connections.redirectUri,
     }
@@ -132,6 +132,17 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
   function refuseUnlessReady(adapter) {
     const { health, message } = describeAdapter(adapter, { store, connections }, now())
     if (health === 'unconfigured') throw new Refusal(400, cleanerFor([adapter])(message))
+  }
+
+  /** A wrong key is best found while the user still has the page open. The status tells if it was refused. */
+  async function tryKey(provider) {
+    const { signIn, configured } = statusOf(provider)
+    if (signIn || !configured) return
+    try {
+      await connections.accessToken(provider)
+    } catch (error) {
+      if (!(error instanceof ConnectError)) log.warn('A new key could not be tried:', error)
+    }
   }
 
   const refresh = (provider) => {
@@ -225,9 +236,10 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
     res.json([...providers.keys()].map(connection))
   })
 
-  router.put('/connections/:provider/settings', (req, res) => {
+  router.put('/connections/:provider/settings', async (req, res) => {
     const provider = providerOf(req)
-    saveSettings(ownerOf(provider), CLIENT_SETTINGS, bodyOf(req))
+    saveSettings(ownerOf(provider), connections.settingsOf(provider), bodyOf(req))
+    await tryKey(provider)
     refresh(provider)
     res.json(connection(provider))
   })
@@ -237,7 +249,8 @@ export function createApi({ adapters, store, connections, log, url, scheduler, a
     const { adapter: id } = bodyOf(req)
     const users = providers.get(provider).filter((adapter) => !id || adapter.id === id)
     if (!users.length) throw new Refusal(400, 'This adapter does not use the connection')
-    const { title, configured } = statusOf(provider)
+    const { title, signIn, configured } = statusOf(provider)
+    if (!signIn) throw new Refusal(400, `${title} has no sign-in. It needs an API key.`)
     if (!configured) throw new Refusal(400, `${title}: the client ID and secret are missing`)
     res.json({ url: connections.authorizeUrl(provider, [...new Set(users.flatMap((adapter) => adapter.connection.scopes))]) })
   })

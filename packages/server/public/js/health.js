@@ -23,7 +23,7 @@ export const triggerLabel = (trigger) => TRIGGERS[trigger] ?? trigger ?? ''
 /** Receivers have no schedule and no runs: a device sends its data when it likes. */
 export const isReceiver = ({ kind }) => kind === 'receiver'
 
-/** The provider no longer accepts the sign-in, and only the user can give a new one. */
+/** The provider no longer accepts the sign-in or the key, and only the user can give a new one. */
 export const isRefused = (adapter) => adapter.health === 'unconfigured' && Boolean(adapter.connection?.refused)
 
 /** The state as a word, an icon and a colour. */
@@ -34,7 +34,7 @@ export function healthOf(adapter) {
   if (health === 'ok' && !adapter.newestEvent) return { label: 'Waiting for data', icon: 'unconfigured', tone: 'paused' }
   if (health === 'failing' && adapter.lastRun?.status === 'partial') return { label: 'Partly failing', icon, tone: health }
   const stuck = isStuck(adapter)
-  if (isRefused(adapter)) return { label: 'Sign-in withdrawn', icon: stuck ? 'failing' : icon, tone: stuck ? 'failing' : health }
+  if (isRefused(adapter)) return { label: adapter.connection.signIn === false ? 'Key not accepted' : 'Sign-in withdrawn', icon: stuck ? 'failing' : icon, tone: stuck ? 'failing' : health }
   return { label, icon, tone: stuck ? 'failing' : health }
 }
 

@@ -193,6 +193,7 @@ test('a withdrawn sign-in has its own name, and needs attention if the adapter i
   assert.deepEqual(healthOf(off), { label: 'Sign-in withdrawn', icon: 'unconfigured', tone: 'unconfigured' })
   assert.equal(summarize(groupAdapters([off, adapter('unconfigured', { enabled: false })])).details, '1 sign-in withdrawn, 1 not set up')
   assert.deepEqual(groupAdapters([adapter('stale'), refused]).attention.map(({ health }) => health), ['unconfigured', 'stale'])
+  assert.equal(healthOf({ ...refused, connection: { signIn: false, refused: true } }).label, 'Key not accepted')
   // connected, but something else is missing
   assert.equal(healthOf({ ...refused, connection: { refused: false } }).label, 'Not set up')
 })

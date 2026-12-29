@@ -3,7 +3,7 @@ export { defineAdapter, duration, parseSettings, resolveSettings } from './adapt
 export { buildDocument, dateDetails, timeSlice } from './document.js'
 export { createContext, createReceiver, hasToken, RUN_TIME, runAdapter } from './engine.js'
 export { CipherError } from './cipher.js'
-export { CLIENT_SETTINGS, Connections, ownerOf } from './connections.js'
+export { CLIENT_SETTINGS, Connections, KEY_SETTINGS, ownerOf } from './connections.js'
 export { describeAdapter, HEALTH } from './health.js'
 export { Store } from './store.js'
 export { createHttp } from './http.js'

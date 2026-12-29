@@ -77,6 +77,7 @@ const inventAdapters = () => [
   { id: 'neurio', title: 'Neurio', description: 'Electricity used at home', cron: '*/10 * * * *', since: 12 * DAY, every: 10 * MINUTE, indexed: 0, settings: API_KEY, values: { key: 'invented-key' } },
   { id: 'overland', title: 'Overland', description: 'Locations from the Overland app on a phone', kind: 'receiver', newest: 12 * MINUTE, values: { token: 'invented-token' } },
   { id: 'oura', title: 'Oura', description: 'Sleep, readiness and activity from the ring', cron: '30 * * * *', connection: 'oura', enabled: false, newest: 700 * DAY, every: HOUR, indexed: 4, pastFrom: 700 * DAY },
+  { id: 'garmin', title: 'Garmin', description: 'Sleep, heart rate and activities from a watch', cron: '20 */3 * * *', enabled: false, connection: 'garmin' },
   { id: 'op', title: 'OP', description: 'Bank transactions from a file', cron: '0 7 1 1 *', enabled: false, newest: 340 * DAY, every: 365 * DAY, indexed: 611, pastFrom: 340 * DAY, runs: 3 },
   { id: 'expense', title: 'Expense', description: 'Receipts', cron: '0 3 * * *', enabled: false, settings: API_KEY },
   { id: 'phonebattery', title: 'Phone battery', description: 'Charge and temperature from a shortcut on the phone', kind: 'receiver', settings: { device: { label: 'Name of the phone' } } },
@@ -85,6 +86,7 @@ const inventAdapters = () => [
 const RECEIVER_TOKEN = {
   token: { label: 'Token', secret: true, required: true, help: 'The sender has to give it in a header, as "Authorization: Bearer <token>".' },
 }
+const KEY = { key: { label: 'API key', required: true, secret: true, help: 'Create one at https://watch.example.com/keys. "wrong" is refused.' } }
 const CLIENT = { clientId: { label: 'Client ID', required: true }, clientSecret: { label: 'Client secret', required: true, secret: true } }
 
 function inventConnections() {
@@ -94,6 +96,7 @@ function inventConnections() {
     withings: { title: 'Withings', values: values(), connected: true, scopes: ['user.metrics', 'user.activity'] },
     netatmo: { title: 'Netatmo', values: values(), connected: false, refused: true, scopes: ['read_station'] },
     oura: { title: 'Oura', values: values(), connected: true, scopes: ['daily'] },
+    garmin: { title: 'Garmin', signIn: false, values: {}, scopes: [] },
   }
 }
 
@@ -231,12 +234,13 @@ function answerTo(fixture, request, url, body) {
     case 'GET connections':
       return { answer: Object.keys(fixture.connections).map((provider) => connection(fixture, provider)) }
     case 'PUT connections/settings':
-      save({ schema: CLIENT, values: fixture.connections[id].values }, body)
+      save({ schema: fixture.connections[id].signIn === false ? KEY : CLIENT, values: fixture.connections[id].values }, body)
       return { answer: connection(fixture, id) }
     case 'POST connections/signin':
       if (!connection(fixture, id).configured) throw failure(400, 'The client ID and secret are missing')
       return { answer: { url: `${fixture.url}/provider?for=${id}` } }
     case 'DELETE connections':
+      if (fixture.connections[id].signIn === false) fixture.connections[id].values = {}
       Object.assign(fixture.connections[id], { connected: false, refused: false, scopes: [] })
       return { answer: connection(fixture, id) }
     default:
@@ -282,9 +286,9 @@ function problemOf(fixture, adapter) {
   const labels = missing(adapter)
   if (labels.length) return `Missing settings: ${labels.join(', ')}`
   if (!adapter.connection) return undefined
-  const { title, configured, connected, refused } = connection(fixture, adapter.connection)
-  if (!configured) return `${title}: the client ID and secret are missing`
-  if (refused) return `${title} no longer accepts the sign-in. Connect it again.`
+  const { title, signIn, configured, connected, refused } = connection(fixture, adapter.connection)
+  if (!configured) return `${title}: the ${signIn ? 'client ID and secret are' : 'API key is'} missing`
+  if (refused) return signIn ? `${title} no longer accepts the sign-in. Connect it again.` : `${title} doesn't accept the API key. Create a new one.`
   return connected ? undefined : `Not connected to ${title}`
 }
 
@@ -318,11 +322,11 @@ function describe({ schema, values }) {
 }
 
 function details(fixture, adapter) {
-  const { provider, title, configured, connected, refused } = adapter.connection ? connection(fixture, adapter.connection) : {}
+  const { provider, title, signIn, configured, connected, refused } = adapter.connection ? connection(fixture, adapter.connection) : {}
   return {
     ...summary(fixture, adapter),
     settings: describe(adapter),
-    connection: provider ? { provider, title, configured, connected, refused } : null,
+    connection: provider ? { provider, title, signIn, configured, connected, refused } : null,
     periods: adapter.periods,
     suggestedCron: adapter.suggestedCron,
     ...(adapter.kind === 'receiver' && { receiveUrl: `https://correl8.example.com/receive/${adapter.id}` }),
@@ -330,10 +334,13 @@ function details(fixture, adapter) {
 }
 
 function connection(fixture, provider) {
-  const { title, values, connected, refused = false, scopes } = fixture.connections[provider]
+  const { title, signIn = true, values, scopes, ...state } = fixture.connections[provider]
+  const schema = signIn ? CLIENT : KEY
+  const configured = !missing({ schema, values }).length
+  const refused = signIn ? Boolean(state.refused) : values.key === 'wrong'
   return {
-    provider, title, configured: !missing({ schema: CLIENT, values }).length, connected, refused, scopes,
-    settings: describe({ schema: CLIENT, values }),
+    provider, title, signIn, configured, connected: signIn ? state.connected : configured && !refused, refused, scopes,
+    settings: describe({ schema, values }),
     adapters: [...fixture.adapters.values()].filter((adapter) => adapter.connection === provider).map(({ id }) => id),
     redirectUri: 'https://correl8.example.com/authcallback',
   }
