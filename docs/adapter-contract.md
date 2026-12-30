@@ -83,6 +83,8 @@ Make the function that builds it (`toEvent`) pure and export it.
 **Index names, ids and field names never change**, because years of documents and dashboards depend on
 them. Unknown data from the source must not stop an import: store it under its own name or leave it out.
 
+Describe each new index in [data-guide.md](data-guide.md): what one document stands for, its units, and what must not be added up.
+
 ## `receive(ctx, { body, query, headers })`
 
 For `kind: 'receiver'`. Returns `{ status, body }`. The token (a setting every receiver has) is

@@ -10,7 +10,7 @@ in it are connected, in Kibana.
 | `packages/server` | web interface, scheduler and the address where phones send their data |
 | `adapters` | one folder for each source |
 | `scripts` | deployment, moving from version 0.9, repairs of old documents |
-| `docs` | [how to write an adapter](docs/adapter-contract.md), [the web API](docs/web-api.md) |
+| `docs` | [how to write an adapter](docs/adapter-contract.md), [the web API](docs/web-api.md), [how to read the data](docs/data-guide.md), for people and AI agents |
 
 ## Adapters
 
