@@ -33,7 +33,7 @@ export default defineAdapter({
 | `connection` | `{ provider, scopes }` for a sign-in with OAuth, or for a key that the source changes into access tokens (then `scopes` is `[]`). Providers are in `packages/core/src/providers.js` |
 | `indices` | index name → the adapter's own fields. Types are those of Elasticsearch: `keyword`, `text`, `date`, `long`, `float`, `boolean`, `geo_point` … Common fields (`event`, `date_details`, `time_slice`) are added. For fields that the source names, such as the headings of a sheet: `{ numbers: { '*': 'double' } }` gives every field under `numbers` that type |
 | `window` | how much to ask for at a time: `size`, `overlap` (read again, for data that arrives late), `start` (the first time: `30d` ago, or a date), `perRun` (default 20). Without `window`, `import` is called once per run, for sources that keep their own place |
-| `streams(ctx)` | a list of keys, or of `{ key, title, … }`: calendars, devices, endpoints. Each has its own progress, and one that fails doesn't stop the others |
+| `streams(ctx)` | a list of keys, or of `{ key, title, … }`: calendars, devices, endpoints. Each has its own progress, and one that fails doesn't stop the others, unless the source has had too many requests |
 | `resume(stream)` | `{ index, field, filter }`: where to look for the newest document when there is no progress yet. Default: `@timestamp` in the first index |
 | `schedule` | suggested cron line, in local time |
 | `staleAfter` | after how long without new events something is probably wrong. `null`: never |
@@ -51,7 +51,7 @@ remember); `run --all` then goes on.
 | `ctx.from`, `ctx.to` | `Date`s. Periods without data are fine: the engine moves on |
 | `ctx.stream` | the stream, as `streams` returned it |
 | `ctx.settings` | with defaults filled in |
-| `ctx.fetch(url, init)`, `ctx.json(url, init)` | with a timeout, and retries when the source is busy. `json` throws an `HttpError` (`status`, `body`) unless the status is 2xx |
+| `ctx.fetch(url, init)`, `ctx.json(url, init)` | with a timeout, and retries when the source is busy. `json` throws an `HttpError` (`status`, `body`) unless the status is 2xx. Both throw a `BusyError` if the status is still 429 |
 | `ctx.api(url, init)` | `json` with the access token of the connection |
 | `ctx.index(name, events)` | stores events; any number at a time |
 | `ctx.replaceAll(name, events, { gte, lt })` | when the events are everything the source has: stores them and deletes the other documents. With a period, only those whose `@timestamp` is in it. Fails rather than deletes if more than a third of the index (and more than 10) would go |
@@ -59,6 +59,17 @@ remember); `run --all` then goes on.
 | `ctx.state.get()`, `ctx.state.set(value)` | a small JSON value per stream, saved only if the import succeeds |
 | `ctx.log` | `debug`, `info`, `warn`, `error`. Secrets are hidden. Don't log personal data |
 | `ctx.now()`, `ctx.signal` | the time of the run; aborted when time is up |
+
+### Too many requests
+
+The framework waits and tries again: as long as the source asks (`Retry-After`), or 5, 15 and 45 seconds, but
+no more than two minutes for one request. If that doesn't help, there is a `BusyError`. It ends the run and `run --all`,
+and no scheduled run starts before the time that the source gave (a week at most). A run started by hand does.
+
+- Don't catch a `BusyError`, unless something is done already and the rest is left for the next run.
+- A source with a connection that says it in another way than status 429: add `busy(status, body)` to its provider.
+- Any other: throw `new BusyError(message, { retryAfter })` (ms, if the source tells it).
+- If the limits are known, stay below them: a smaller `perRun`, or a pause between requests.
 
 ## Events
 

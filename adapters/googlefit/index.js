@@ -187,10 +187,10 @@ async function importSource(ctx) {
   }
 }
 
-// Google also answers 403 to too many requests, but that passes.
+// Google also answers 403 to too many requests, but that is a BusyError.
 function isUnreadable(error) {
   if (!(error instanceof HttpError)) return false
-  return error.status === 404 || (error.status === 403 && !/rateLimit|dailyLimit|quota/i.test(error.body))
+  return error.status === 404 || error.status === 403
 }
 
 async function importPoints(ctx, from, to) {

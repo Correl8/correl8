@@ -114,7 +114,7 @@ test('years of nights are imported a hundred at a time, and Withings may say tha
   run = await testRun(adapter, { responses, world: run.world })
   assert.deepEqual([run.status, run.more, read.length], ['ok', true, 130])
   run = await testRun(adapter, { responses, world: run.world }) // nothing is allowed any more
-  assert.deepEqual([run.status, run.errors.length], ['partial', 1])
+  assert.deepEqual([run.status, run.errors.length, run.busy], ['partial', 1, true])
   allowed = Infinity
   run = await testRun(adapter, { responses, world: run.world })
   run = await testRun(adapter, { responses, world: run.world })

@@ -71,12 +71,14 @@ test('errors are explained, whatever the status, without showing the key', async
   for (const [status, error, message, expected] of [
     [200, 10, 'Invalid API key', /^Last\.fm: Invalid API key \(error 10\)$/],
     [404, 6, 'User not found', /^Last\.fm: User not found \(error 6\)$/],
-    [429, 29, 'Rate limit exceeded', /^Last\.fm: Rate limit exceeded \(error 29\), will go on next time$/],
+    [429, 29, 'Rate limit exceeded', /^429 from .*: Rate limit exceeded$/],
+    [200, 29, 'Rate limit exceeded', /^Last\.fm: Rate limit exceeded \(error 29\)$/],
     [200, 11, 'Service Offline', /will go on next time$/],
     [400, 16, 'Temporary error', /will go on next time$/],
   ]) {
     const result = await run(undefined, { responses: [{ url: API, status, body: { error, message } }] })
     assert.equal(result.status, 'failed')
+    assert.equal(result.busy, error === 29)
     assert.match(result.errors[0].error.message, expected)
     assert.equal(result.log.join('\n').includes('invented-api-key'), false)
   }

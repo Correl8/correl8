@@ -195,3 +195,8 @@ test('an old token is replaced, and a sign-in that is gone stops the run', async
   assert.equal(gone.errors[0].error.name, 'ConnectError')
   assert.equal(gone.requests.length, 2)
 })
+
+test('too many requests end the run already when the endpoints are tried', async () => {
+  const run = await testRun(adapter, { now: NOW, ...recent, responses: [{ url: API, status: 429, headers: { 'retry-after': '600' }, body: {} }] })
+  assert.deepEqual([run.status, run.busy, run.requests.length], ['failed', true, 1])
+})

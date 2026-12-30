@@ -166,7 +166,7 @@ function matchesUrl(pattern, url) {
 }
 
 /** Stands in for Connections: always signed in, unless told otherwise. */
-export function fakeConnections({ connected = true, refuses } = {}) {
+export function fakeConnections({ connected = true, refuses, busy } = {}) {
   let count = 1
   return {
     async accessToken(provider, scopes, { rejected } = {}) {
@@ -175,6 +175,7 @@ export function fakeConnections({ connected = true, refuses } = {}) {
       return `test-token-${count}`
     },
     isRefused: (provider, status, body) => (refuses ? refuses(status, body) : status === 401),
+    isBusy: (provider, status, body) => busy?.(status, body) ?? false,
   }
 }
 
@@ -212,7 +213,7 @@ export async function testRun(adapter, {
     adapter,
     store,
     correl8: new Correl8({ base: 'test', client: elastic, retryDelay: 1 }),
-    connections: fakeConnections({ connected, refuses: PROVIDERS[adapter.connection?.provider]?.refuses }),
+    connections: fakeConnections({ ...PROVIDERS[adapter.connection?.provider], connected }),
     fetch: source.fetch,
     log: new Logger({ level: 'debug', write: (level, line) => lines.push(`${level} ${line}`) }),
     now: clock,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Connections, Correl8, defineAdapter, Logger, PROVIDERS, Store } from 'correl8'
+import { BusyError, Connections, Correl8, defineAdapter, Logger, PROVIDERS, Store } from 'correl8'
 import { fakeFetch, MemoryElastic, TEST_SECRET } from 'correl8/testkit'
 import { parsePeriod } from '../src/dates.js'
 import { EXIT, main } from '../src/main.js'
@@ -53,6 +53,14 @@ test('--all goes on until there is no more', async () => {
   assert.equal(await world.run('run', 'demo', '--all', '--from', '2026-01-01'), EXIT.usage)
   const broken = setup({ settings: {}, import() { throw new Error('no luck') } })
   assert.equal(await broken.run('run', 'demo', '--all'), EXIT.failed) // and doesn't try for ever
+  const asked = []
+  const busy = setup({ settings: {}, window: { size: '1d', start: '50d' }, streams: () => ['a', 'b', 'c'], import(ctx) {
+    asked.push(ctx.stream.key)
+    if (ctx.stream.key === 'b') throw new BusyError('enough')
+  } })
+  assert.equal(await busy.run('run', 'demo', '--all'), EXIT.failed)
+  assert.deepEqual([asked.length, asked.at(-1)], [21, 'b']) // although there is more
+  assert.match(busy.lines.err.join('\n'), /enough\nThe run ended here, because Demo wants fewer requests\./)
 })
 
 test('exit codes: failed, settings missing, already running', async () => {

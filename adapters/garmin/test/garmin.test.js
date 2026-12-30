@@ -178,3 +178,16 @@ test('details that Garmin has forgotten stay here', async () => {
   assert.deepEqual(second.docs, first.docs)
   assert.equal(Object.keys(second.docs['garmin-heartrate']).length, 2)
 })
+
+test('too many requests: the days before are kept, nothing more is asked, and the next run goes on', async () => {
+  const days = ['2026-06-13', '2026-06-14', '2026-06-15'].map((calendarDate) => ({ ...day, calendarDate }))
+  const limited = answers({ days, heart: heartRates })
+  limited.unshift({ url: (url) => url.searchParams.get('date') === '2026-06-14', status: 429, headers: { 'retry-after': '3600' }, body: {}, times: 1 })
+  const first = await testRun(adapter, { now: NOW, ...recent, from: '2026-06-13T00:00:00+03:00', responses: limited })
+  assert.deepEqual([first.status, first.busy], ['partial', true])
+  assert.deepEqual(asked(first, 'dailyHeartRate').map(({ query }) => query.date), ['2026-06-13', '2026-06-14'])
+  assert.equal(Object.keys(first.docs['garmin-heartrate']).length, 2)
+  const next = await testRun(adapter, { now: NOW, ...recent, from: '2026-06-13T00:00:00+03:00', responses: answers({ days, heart: heartRates }), world: first.world })
+  assert.equal(next.status, 'ok')
+  assert.equal(Object.keys(next.docs['garmin-heartrate']).length, 6)
+})

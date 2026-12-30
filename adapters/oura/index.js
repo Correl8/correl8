@@ -1,7 +1,7 @@
 // Oura: sleep, activity, readiness, heart rate and tags from the ring. https://cloud.ouraring.com/v2/docs
 //
 // Every endpoint is a stream of its own, so one without data or permission doesn't hold back the others.
-import { ConnectError, defineAdapter } from 'correl8'
+import { BusyError, ConnectError, defineAdapter } from 'correl8'
 import dayjs from 'dayjs'
 import { ENDPOINTS, SERIES } from './fields.js'
 
@@ -111,7 +111,7 @@ export default defineAdapter({
       try {
         await ctx.api(address(endpoint, ctx.now(), ctx.now()))
       } catch (error) {
-        if (error instanceof ConnectError) throw error
+        if (error instanceof ConnectError || error instanceof BusyError) throw error
         if (error.status === 403) {
           ctx.log.info(`${title}: Oura refuses it, skipped. The permission or the membership is missing.`)
           continue

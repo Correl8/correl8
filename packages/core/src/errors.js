@@ -41,6 +41,22 @@ function reasonOf(body) {
   return text?.replace(/\s+/g, ' ').replace(/\?\S*=\S*/g, '?…').slice(0, 200) // no query strings
 }
 
+/**
+ * The source wants fewer requests, and trying again for a while didn't help. Ends the run: asking for other
+ * things would only make it worse.
+ */
+export class BusyError extends Error {
+  /**
+   * @param {string} message
+   * @param {{retryAfter?: number, cause?: Error}} [options] retryAfter: ms, if the source tells how long to wait
+   */
+  constructor(message, { retryAfter, ...options } = {}) {
+    super(message, options)
+    this.name = 'BusyError'
+    this.retryAfter = retryAfter
+  }
+}
+
 /** Settings are missing or wrong. Trying again doesn't help before somebody changes them. */
 export class SettingsError extends Error {
   constructor(message, options) {

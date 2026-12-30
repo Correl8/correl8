@@ -26,7 +26,7 @@ For the web interface in `packages/server/public`. JSON in and out, dates as ISO
   id: 'withings', title: 'Withings', description: '…', kind: 'import',     // or 'receiver'
   health: 'ok',            // ok | stale | failing | paused | unconfigured
   message: '',             // why, in one sentence
-  enabled: true, cron: '40 * * * *', nextRun: '2026-…',       // nextRun: null if paused
+  enabled: true, cron: '40 * * * *', nextRun: '2026-…',       // nextRun: null if paused. Later than cron says after failures, or if the source has asked to wait
   newestEvent: '2026-…', running: false,
   lastRun: { id: 12, trigger: 'schedule', started: '…', finished: '…', status: 'ok', indexed: 3, windows: 1 },
   // details

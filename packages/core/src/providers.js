@@ -9,6 +9,9 @@ export const PROVIDERS = Object.freeze({
     tokenUrl: 'https://oauth2.googleapis.com/token',
     // Google sends a refresh token only with offline access, and again only if the user is asked again
     authorizeParams: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true' },
+    // Google answers 403 to too many requests as well as to missing permissions. The reason tells which.
+    busy: (status, body) => status === 403 && [body?.error?.errors, body?.error?.details].flat()
+      .some((detail) => /rate_?limit|daily_?limit|quota/i.test(detail?.reason)),
   },
   withings: {
     title: 'Withings',
@@ -20,6 +23,7 @@ export const PROVIDERS = Object.freeze({
     readTokens: (answer) => (answer.status === 0 ? { body: answer.body } : { error: `status ${answer.status} ${answer.error ?? ''}`.trim() }),
     isRevoked: (answer) => /refresh_token/i.test(answer.error ?? ''),
     refuses: (status, body) => status === 401 || body?.status === 401,
+    busy: (status, body) => body?.status === 601,
   },
   netatmo: {
     title: 'Netatmo',

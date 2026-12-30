@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createHttp, defineAdapter, HttpError, Logger, parseSettings } from '../src/index.js'
+import { BusyError, createHttp, defineAdapter, HttpError, Logger, parseSettings } from '../src/index.js'
 import { fakeFetch } from '../src/testkit.js'
 
 const URL_ = 'https://api.example.com/data?key=secret'
@@ -20,8 +20,39 @@ test('Retry-After is honoured, unless it asks for too much', async () => {
   await createHttp({ fetch: patient.fetch, delay: 1 }).json(URL_)
   assert.ok(Date.now() - started >= 990)
   const long = wait('3600')
-  await assert.rejects(createHttp({ fetch: long.fetch, delay: 1 }).json(URL_), (e) => e instanceof HttpError && e.status === 429)
+  await assert.rejects(createHttp({ fetch: long.fetch, delay: 1 }).json(URL_), (e) => e instanceof BusyError && e.retryAfter === 3600e3 && e.cause.status === 429)
   assert.equal(long.requests.length, 1)
+})
+
+test('after too many requests the waits are longer, and then it is a BusyError', async () => {
+  const waits = async (status) => {
+    const source = fakeFetch([{ url: URL_, status, body: { message: 'Slow down' } }])
+    const lines = []
+    const log = { debug: (line) => lines.push(line) }
+    const error = await createHttp({ fetch: source.fetch, delay: 20, log, longestWait: 5000 }).json(URL_).then(assert.fail, (e) => e)
+    assert.equal(source.requests.length, 4)
+    return { error, lines }
+  }
+  const started = Date.now()
+  const { error } = await waits(429)
+  assert.ok(Date.now() - started >= 20 * (5 + 15 + 45) - 10)
+  assert.ok(error instanceof BusyError)
+  assert.equal(error.message, '429 from https://api.example.com/data: Slow down')
+  assert.equal(error.retryAfter, undefined)
+  assert.ok((await waits(503)).error instanceof HttpError)
+})
+
+test('all waits for one request together have a limit', async () => {
+  const source = fakeFetch([{ url: URL_, status: 429, headers: { 'retry-after': '1' }, body: {} }])
+  await assert.rejects(createHttp({ fetch: source.fetch, longestWait: 1500 }).json(URL_), (e) => e instanceof BusyError && e.retryAfter === 1000)
+  assert.equal(source.requests.length, 2)
+})
+
+test('fetch throws a BusyError too, without the path, and gives other answers as they are', async () => {
+  const source = fakeFetch([{ url: URL_, status: 429, headers: { 'retry-after': '3600' }, body: {}, times: 1 }, { url: URL_, status: 404, body: {} }])
+  const http = createHttp({ fetch: source.fetch, delay: 1 })
+  await assert.rejects(http.fetch(URL_), { name: 'BusyError', message: 'Too many requests to api.example.com', retryAfter: 3600e3 })
+  assert.equal((await http.fetch(URL_)).status, 404)
 })
 
 test('other errors are not repeated, and their message has no query string', async () => {

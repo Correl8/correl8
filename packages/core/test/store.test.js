@@ -66,6 +66,21 @@ test('the release before this one can use a file with later additions', (t) => {
   db.close()
 })
 
+test('a file of an earlier release gets what is new, and keeps what it has', (t) => {
+  const { store, file } = setup(t)
+  const id = store.startRun('demo', 'web')
+  store.finishRun(id, { status: 'ok', indexed: 3 })
+  const db = new DatabaseSync(file)
+  db.exec('ALTER TABLE runs DROP COLUMN retry_at; PRAGMA user_version = 1')
+  db.close()
+  const newer = new Store({ file, secretKey: TEST_SECRET })
+  assert.deepEqual([newer.run(id).indexed, newer.run(id).retryAt], [3, undefined])
+  newer.finishRun(id, { status: 'failed', retryAt: new Date(5000) })
+  assert.deepEqual(newer.run(id).retryAt, new Date(5000))
+  assert.equal('retry_at' in newer.run(id), false)
+  newer.close()
+})
+
 test('progress keeps what isn\'t given', (t) => {
   const { store } = setup(t)
   const nothing = { cursor: undefined, state: undefined, attempted: undefined }

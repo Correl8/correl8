@@ -49,7 +49,7 @@ function createWorld(t, { now = '2026-06-15T12:00:00+03:00', schedules = {}, hol
   async function start(id, { trigger, from, to }) {
     world.runs.push({ id, trigger, from, to, at: Date.now() })
     const code = world.hold ? await new Promise((resolve) => { world.open.set(id, resolve) }) : id in world.codes ? world.codes[id] : 0
-    if (world.records && code !== 75) store.finishRun(store.startRun(id, trigger), { status: code === 0 ? 'ok' : 'failed', error: code === 0 ? undefined : 'broken' })
+    if (world.records && code !== 75) store.finishRun(store.startRun(id, trigger), { status: code === 0 ? 'ok' : 'failed', error: code === 0 ? undefined : 'broken', retryAt: code === 0 ? undefined : world.retryAt })
     return { code, ...(world.reason && { reason: world.reason }) }
   }
   prepare(world)
@@ -155,6 +155,37 @@ test('after failures the wait grows, up to a day, and a success ends it', async 
   const count = world.runs.length
   await world.advance(10 * MINUTE)
   assert.equal(world.runs.length, count + 10)
+})
+
+test('nothing is asked before the time that the source gave, except by hand', async (t) => {
+  const world = createWorld(t, { schedules: { demo: '*/10 * * * *' } })
+  const { store } = world
+  Object.assign(world, { codes: { demo: 1 }, retryAt: new Date('2026-06-15T15:05:00+03:00') })
+  await world.advance(10 * MINUTE)
+  assert.equal(local(world.scheduler.nextRun('demo')), '2026-06-15 15:10:00')
+  world.scheduler.refresh('demo') // other settings don't change what the source has said
+  assert.equal(local(world.scheduler.nextRun('demo')), '2026-06-15 15:10:00')
+  await world.scheduler.stop()
+  world.restart()
+  await world.advance(2 * HOUR)
+  assert.equal(world.runs.length, 1)
+  assert.equal(local(world.scheduler.nextRun('demo')), '2026-06-15 15:10:00')
+  await world.scheduler.runNow('demo') // the source says the same again
+  await world.advance(30 * MINUTE)
+  assert.equal(world.runs.length, 2)
+  world.codes.demo = 0
+  await world.scheduler.runNow('demo') // and now it answers
+  assert.equal(local(world.scheduler.nextRun('demo')), '2026-06-15 14:50:00')
+  await world.advance(10 * MINUTE)
+  assert.equal(world.runs.length, 4)
+
+  // The command line has met it a moment before a scheduled run
+  await world.advance(5 * MINUTE)
+  store.finishRun(store.startRun('demo', 'manual'), { status: 'failed', error: 'enough', retryAt: new Date('2026-06-15T18:00:00+03:00') })
+  await world.advance(3 * HOUR)
+  assert.equal(world.runs.length, 4)
+  await world.advance(10 * MINUTE)
+  assert.equal(world.times('demo').at(-1), '2026-06-15 18:00:00')
 })
 
 test('a daily import that fails is tried every day', async (t) => {

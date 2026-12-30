@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { defineAdapter, LockedError, SettingsError } from '../src/index.js'
+import { BusyError, defineAdapter, LockedError, SettingsError } from '../src/index.js'
 import { testRun } from '../src/testkit.js'
 
 const NOW = '2026-06-15T09:00:00.000Z'
@@ -106,6 +106,80 @@ test('one stream fails, the others go on', async () => {
   assert.deepEqual(cursorOf(run, 'b'), ago(30)) // where it began, not where it should have come to
   assert.deepEqual(cursorOf(run, 'c'), ago(0))
   assert.ok(run.log.some((line) => line === 'error Bee: broken'))
+})
+
+test('too many requests end the run, and the next one begins with the streams that had no turn', async () => {
+  const asked = []
+  let busy = true
+  const { adapter } = demo({
+    streams: () => ['a', 'b', 'c'],
+    async import(ctx) {
+      asked.push(ctx.stream.key)
+      if (busy && ctx.stream.key === 'b') await ctx.json('https://api.example.com/x')
+    },
+  })
+  let time = Date.parse(NOW)
+  const now = () => time++
+  const responses = [{ url: 'https://api.example.com/x', status: 429, headers: { 'retry-after': '3600' }, body: {} }]
+  const run = await testRun(adapter, { now, responses })
+  assert.deepEqual([run.status, run.busy, run.more, run.requests.length], ['partial', true, true, 1])
+  assert.deepEqual([...new Set(asked)], ['a', 'b'])
+  assert.ok(cursorOf(run, 'b') - ago(30) < 1000) // where it began
+  const [{ retryAt, error }] = run.world.store.runs('demo')
+  assert.equal(Math.round((retryAt - Date.parse(NOW)) / 60e3), 60)
+  assert.match(error, /^b: 429 from .*\nThe run ended here, because Demo wants fewer requests, and asks to wait until 2026-06-15 13:00\.$/)
+
+  busy = false
+  asked.length = 0
+  const next = await testRun(adapter, { now, world: run.world })
+  assert.deepEqual([next.status, next.busy], ['ok', false])
+  assert.equal(asked[0], 'c')
+  assert.equal(run.world.store.runs('demo')[0].retryAt, undefined)
+})
+
+test('too many requests: without a time, with one that can\'t be right, and for a period given by hand', async () => {
+  const run = async (retryAfter, options) => {
+    const { adapter } = demo({ streams: () => ['a', 'b'], async import() { throw new BusyError('enough', { retryAfter }) } })
+    const result = await testRun(adapter, { now: NOW, ...options })
+    return { ...result, last: result.world.store.runs('demo')[0] }
+  }
+  const plain = await run(undefined)
+  assert.deepEqual([plain.status, plain.last.retryAt, plain.errors.length], ['failed', undefined, 1])
+  assert.match(plain.last.error, /wants fewer requests\.$/)
+  for (const wrong of [1e12, 1e300]) assert.deepEqual((await run(wrong)).last.retryAt, ago(-7))
+  const manual = await run(undefined, { from: ago(3) })
+  assert.match(manual.errors[1].error.message, /^1 of 2 parts were not read/)
+})
+
+test('too many requests while asking for the streams', async () => {
+  const { adapter } = demo({ streams: (ctx) => ctx.json('https://api.example.com/x') })
+  const run = await testRun(adapter, { now: NOW, responses: [{ url: 'https://api.example.com/x', status: 429, body: {} }] })
+  assert.deepEqual([run.status, run.busy, run.requests.length], ['failed', true, 4])
+})
+
+test('api() knows how each provider says that there are too many requests', async () => {
+  const google = (reason) => ({ status: 403, body: { error: { code: 403, message: 'No', errors: [{ reason }] } } })
+  const run = (provider, ...answers) => {
+    const { adapter } = demo({
+      connection: { provider, scopes: [] }, window: undefined,
+      async import(ctx) { await ctx.api('https://api.example.com/x') },
+    })
+    return testRun(adapter, { now: NOW, responses: answers.map((answer) => ({ url: 'https://api.example.com/x', ...answer })) })
+  }
+  const results = async (...args) => {
+    const { status, busy, requests } = await run(...args)
+    return [status, busy, requests.length]
+  }
+  for (const reason of ['rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded', 'quotaExceeded']) {
+    assert.deepEqual(await results('google', google(reason)), ['failed', true, 4], reason)
+  }
+  assert.deepEqual(await results('google', { status: 403, body: { error: { details: [{ reason: 'RATE_LIMIT_EXCEEDED' }] } } }), ['failed', true, 4])
+  assert.deepEqual(await results('google', google('insufficientPermissions')), ['failed', false, 1])
+  assert.deepEqual(await results('google', { status: 403, body: 'no JSON' }), ['failed', false, 1])
+  assert.deepEqual(await results('google', { ...google('rateLimitExceeded'), times: 1 }, { body: {} }), ['ok', false, 2])
+  assert.deepEqual(await results('withings', { body: { status: 601 } }), ['failed', true, 4])
+  assert.deepEqual(await results('withings', { body: { status: 601 }, times: 1 }, { body: { status: 401 }, times: 1 }, { body: { status: 0 } }), ['ok', false, 3])
+  assert.deepEqual(await results('oura', { status: 429, body: {} }), ['failed', true, 4], 'not 16')
 })
 
 test('a missing sign-in stops at the first stream', async () => {

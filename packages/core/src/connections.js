@@ -144,6 +144,11 @@ export class Connections {
     return refuses ? refuses(status, body) : status === 401
   }
 
+  /** Does this answer mean too many requests? Only for providers that don't say it with status 429. */
+  isBusy(id, status, body) {
+    return this.#provider(id).busy?.(status, body) ?? false
+  }
+
   async disconnect(id) {
     const { key } = this.#provider(id)
     await this.#locked(id, () => {

@@ -140,10 +140,13 @@ test('too many requests is an error, not a source to skip: the period is asked f
   const limited = { url: dataOf(heart), status: 403, body: { error: { errors: [{ reason: 'userRateLimitExceeded' }] } } }
   const world = await storedBefore('2026-06-01T12:00:00+03:00', heart)
   const result = await run([list(heart, places), limited, { url: dataOf(places), body: {} }], { world })
-  assert.equal(result.status, 'partial')
+  assert.deepEqual([result.status, result.busy], ['failed', true])
   assert.deepEqual(result.errors.map(({ stream }) => stream), [heart.dataStreamId])
   assert.deepEqual(world.store.progress('googlefit', heart.dataStreamId).cursor, new Date('2026-06-01T12:00:00+03:00')) // where it began
-  assert.equal(asked(result, places).length, 3)
+  assert.equal(asked(result, places).length, 0, 'nothing more is asked')
+  const next = await run([list(heart, places), { url: dataOf(heart), body: {} }, { url: dataOf(places), body: {} }], { world })
+  assert.equal(next.status, 'ok')
+  assert.ok(asked(next, heart).length && asked(next, places).length)
 })
 
 test('sessions are stored with their activity and application', async () => {

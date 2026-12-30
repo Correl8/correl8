@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLIENT_SETTINGS, ConnectError, Connections, KEY_SETTINGS, Logger, ownerOf, SettingsError, Store } from '../src/index.js'
+import { BusyError, CLIENT_SETTINGS, ConnectError, Connections, KEY_SETTINGS, Logger, ownerOf, SettingsError, Store } from '../src/index.js'
 import { fakeFetch, TEST_SECRET } from '../src/testkit.js'
 
 const PROVIDERS = {
@@ -285,6 +285,23 @@ test('a passing fault, or an answer without a token, doesn\'t condemn the key', 
     await assert.rejects(world.connections.accessToken('keyed'), (e) => !(e instanceof ConnectError) && reason.test(e.message))
     assert.equal(world.status().refused, false)
   }
+})
+
+test('too many requests for tokens condemn neither the key nor the sign-in', async () => {
+  const busy = (url) => ({ url, status: 429, headers: { 'retry-after': '600' }, body: {}, times: 1 })
+  const isBusy = (error) => error instanceof BusyError && error.retryAfter === 600e3
+  const keyed = setupKey([busy('https://keyed.example/token'), { url: 'https://keyed.example/token', body: jwt('good', 4e9) }])
+  await assert.rejects(keyed.connections.accessToken('keyed'), isBusy)
+  assert.equal(keyed.connections.status('keyed').refused, false)
+  assert.equal(await keyed.connections.accessToken('keyed'), jwt('good', 4e9))
+
+  const url = 'https://plain.example/token'
+  const world = setup([{ url, body: { access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 }, times: 1 }, busy(url), { url, body: { access_token: 'access-2' } }])
+  await signIn(world, 'plain')
+  world.clock.time += 2 * HOUR
+  await assert.rejects(world.connections.accessToken('plain'), isBusy)
+  assert.equal(world.connections.status('plain').refused, false)
+  assert.equal(await world.connections.accessToken('plain'), 'access-2')
 })
 
 test('disconnecting forgets the key; without one there is no token and never a sign-in', async () => {

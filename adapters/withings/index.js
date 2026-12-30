@@ -3,7 +3,7 @@
 //
 // Both imports ask for what has changed since the last time, so data that a device sends late is
 // found, and a year without data costs one request.
-import { defineAdapter } from 'correl8'
+import { BusyError, defineAdapter } from 'correl8'
 import dayjs from 'dayjs'
 import { MEASURES, NIGHT_FIELDS, SERIES, STATES, SUMMARY_FIELDS } from './fields.js'
 
@@ -220,8 +220,6 @@ async function importNight(ctx, startdate, enddate) {
   }
 }
 
-class BusyError extends Error {}
-
 async function* pages(ctx, path, query) {
   let offset
   do {
@@ -233,7 +231,6 @@ async function* pages(ctx, path, query) {
 
 async function call(ctx, path, query) {
   const answer = await ctx.api(`${API}${path}`, { method: 'POST', body: new URLSearchParams(query) })
-  if (answer.status === 601) throw new BusyError('Withings: too many requests, will go on next time')
   if (answer.status !== 0) throw new Error(`Withings: status ${answer.status} ${answer.error ?? ''}`.trim())
   return answer.body
 }

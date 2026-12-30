@@ -1,11 +1,12 @@
 // Last.fm: tracks listened to. https://www.last.fm/api/show/user.getRecentTracks
 import crypto from 'node:crypto'
-import { defineAdapter, HttpError } from 'correl8'
+import { BusyError, defineAdapter, HttpError } from 'correl8'
 import dayjs from 'dayjs'
 
 const API = 'https://ws.audioscrobbler.com/2.0/'
 const PER_PAGE = 200 // the most it gives
-const TEMPORARY = new Set([11, 16, 29]) // offline, try again, too many requests
+const TEMPORARY = new Set([11, 16]) // offline, try again
+const TOO_MANY = 29
 const LONGEST_ID = 512 // bytes, in Elasticsearch
 
 /**
@@ -80,6 +81,7 @@ async function call(ctx, query) {
     if (explained?.error) return explained
     throw error
   })
+  if (Number(answer?.error) === TOO_MANY) throw new BusyError(`Last.fm: ${answer.message} (error ${TOO_MANY})`)
   if (answer?.error) {
     const later = TEMPORARY.has(Number(answer.error)) ? ', will go on next time' : ''
     throw new Error(`Last.fm: ${answer.message} (error ${answer.error})${later}`)

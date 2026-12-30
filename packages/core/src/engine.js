@@ -3,16 +3,19 @@
 // The cursor says how far the source has been *checked*, not what the newest document is. It moves
 // over empty periods, so a source without data for a year can't block the import.
 import crypto from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { buildDocument } from './document.js'
 import { duration, resolveSettings } from './adapter.js'
-import { ConnectError, HttpError, SettingsError } from './errors.js'
-import { createHttp } from './http.js'
+import { BusyError, ConnectError, HttpError, SettingsError } from './errors.js'
+import { busyWait, createHttp } from './http.js'
 import { describeError, Logger } from './log.js'
 
 const LOCK_TTL = 5 * 60e3
 const RENEW_EVERY = 60e3
 export const RUN_TIME = duration('10m') // no new window is started after this; the next run goes on
 const FUTURE_TOLERANCE = 60e3
+const BUSY_ATTEMPTS = 4
+const LONGEST_PAUSE = 7 * 86400e3 // a source that asks for more has probably got its units wrong
 
 /**
  * @param {object} options
@@ -29,7 +32,7 @@ const FUTURE_TOLERANCE = 60e3
  * @param {typeof fetch} [options.fetch]
  * @param {() => number} [options.now]
  * @returns {Promise<{runId: number, status: 'ok'|'partial'|'failed', indexed: number, windows: number,
- *   caughtUp: boolean, more: boolean, errors: {stream: string, error: Error}[]}>}
+ *   caughtUp: boolean, more: boolean, busy: boolean, errors: {stream: string, error: Error}[]}>}
  * @throws {LockedError} if the adapter is already running
  */
 export async function runAdapter({
@@ -83,6 +86,13 @@ export async function runAdapter({
         errors.push({ stream: stream.key, title, error })
         log.error(title ? `${title}:` : 'Import failed:', error)
         if (error instanceof SettingsError) break // the other streams would fail the same way
+        if (error instanceof BusyError) {
+          const left = streams.length - i - 1
+          if (left) caughtUp = false
+          // The next scheduled run begins with these. For a period given by hand there is none.
+          if (left && from) errors.push({ stream: '', error: new Error(`${left} of ${streams.length} parts were not read. Import the period again later.`) })
+          break
+        }
       }
     }
   } catch (error) {
@@ -91,14 +101,24 @@ export async function runAdapter({
   } finally {
     clearInterval(renewal)
     const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
-    const text = errors.map(({ title, error }) => (title ? `${title}: ` : '') + describeError(error)).join('\n')
-    store.finishRun(runId, { ...totals, status, error: text ? log.redact(text) : undefined })
+    const busy = busyOf(errors)
+    const retryAt = busy?.retryAfter === undefined ? undefined : new Date(now() + Math.min(busy.retryAfter, LONGEST_PAUSE))
+    const lines = errors.map(({ title, error }) => (title ? `${title}: ` : '') + describeError(error))
+    if (busy) {
+      const until = retryAt ? `, and asks to wait until ${retryAt.toLocaleString('sv-SE').slice(0, 16)}` : ''
+      lines.push(`The run ended here, because ${adapter.title} wants fewer requests${until}.`)
+      log.warn(lines.at(-1))
+    }
+    const text = lines.join('\n')
+    store.finishRun(runId, { ...totals, status, error: text ? log.redact(text) : undefined, retryAt })
     lock.release()
   }
 
   const status = !errors.length ? 'ok' : totals.windows ? 'partial' : 'failed'
-  return { runId, status, ...totals, caughtUp: caughtUp && !errors.length, more: !caughtUp, errors }
+  return { runId, status, ...totals, caughtUp: caughtUp && !errors.length, more: !caughtUp, busy: Boolean(busyOf(errors)), errors }
 }
+
+const busyOf = (errors) => errors.find(({ error }) => error instanceof BusyError)?.error
 
 /** Imports one stream. Returns false if there is more to do on the next run. */
 async function runStream(options) {
@@ -209,7 +229,7 @@ function untilAborted(promise, signal) {
 
 /** What the adapter gets. See docs/adapter-contract.md. */
 export function createContext({
-  adapter, settings, store, correl8, connections, log, fetch, now, totals, signal, stream, progress, from, to, retryDelay,
+  adapter, settings, store, correl8, connections, log, fetch, now, totals, signal, stream, progress, from, to, retryDelay = 1000,
 }) {
   const http = createHttp({ fetch, signal, log, delay: retryDelay })
   const checkIndex = (name) => {
@@ -256,7 +276,7 @@ export function createContext({
     async api(url, init = {}) {
       const { provider } = adapter.connection ?? {}
       let token = await accessToken()
-      for (let attempt = 1; ; attempt++) {
+      for (let attempt = 1, tries = 1; ; ) {
         let status = 200
         let body
         let failure
@@ -268,6 +288,11 @@ export function createContext({
           status = error.status
           body = parseOr(error.body)
         }
+        if (connections.isBusy(provider, status, body)) {
+          if (tries >= BUSY_ATTEMPTS) throw new BusyError(failure?.message ?? `${adapter.title} says there are too many requests`, { cause: failure })
+          await sleep(busyWait(retryDelay, tries++), undefined, { signal })
+          continue
+        }
         if (!connections.isRefused(provider, status, body)) {
           if (failure) throw failure
           return body
@@ -276,6 +301,7 @@ export function createContext({
           throw new ConnectError(`${adapter.title} refuses a new access token. Connect it again.`, { cause: failure })
         }
         token = await accessToken({ rejected: token })
+        attempt += 1
       }
     },
 

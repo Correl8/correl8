@@ -38,6 +38,8 @@ const MIGRATIONS = [`
     key TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     created INTEGER NOT NULL, seen INTEGER NOT NULL
   ) STRICT;
+`, `
+  ALTER TABLE runs ADD COLUMN retry_at INTEGER;
 `]
 const SESSIONS_KEPT = 90 * 86400e3 // after the last use; how long they are valid is for the server to say
 const RUNS_KEPT = 1000 // per adapter
@@ -252,9 +254,10 @@ export class Store {
     return Number(lastInsertRowid)
   }
 
-  finishRun(id, { status, indexed = 0, windows = 0, error }) {
-    this.#sql('UPDATE runs SET finished = ?, status = ?, indexed = ?, windows = ?, error = ? WHERE id = ?')
-      .run(this.now(), status, indexed, windows, error ?? null, id)
+  /** retryAt: the source has asked for no requests before this. */
+  finishRun(id, { status, indexed = 0, windows = 0, error, retryAt }) {
+    this.#sql('UPDATE runs SET finished = ?, status = ?, indexed = ?, windows = ?, error = ?, retry_at = ? WHERE id = ?')
+      .run(this.now(), status, indexed, windows, error ?? null, retryAt?.getTime() ?? null, id)
   }
 
   /** Runs whose process died. Call it while holding the adapter's lock: then none of them can be alive. */
@@ -319,10 +322,13 @@ export class Store {
 }
 
 function toRun(row) {
-  return row && {
-    ...row,
+  if (!row) return undefined
+  const { retry_at: retryAt, ...run } = row
+  return {
+    ...run,
     started: new Date(row.started),
     finished: row.finished ? new Date(row.finished) : undefined,
     error: row.error ?? undefined,
+    retryAt: retryAt ? new Date(retryAt) : undefined,
   }
 }

@@ -45,7 +45,7 @@ export function parseCron(line) {
 export function createScheduler({ adapters, store, log, start, notify, maxAtOnce = 3, now = Date.now }) {
   const states = new Map([...adapters.values()]
     .filter((adapter) => adapter.kind !== 'receiver')
-    .map((adapter) => [adapter.id, { adapter, line: null, cron: null, due: null, failures: 0, failedAt: 0, signature: '' }]))
+    .map((adapter) => [adapter.id, { adapter, line: null, cron: null, due: null, failures: 0, failedAt: 0, pausedUntil: 0, signature: '' }]))
   const queue = []
   const running = new Map() // id -> a promise that ends with the run
   let timer
@@ -74,14 +74,21 @@ export function createScheduler({ adapters, store, log, start, notify, maxAtOnce
     return true
   }
 
+  /** Has the source asked for no requests before some time? The last run tells, also one by hand. */
+  function pauseOf({ adapter }) {
+    const last = store.runs(adapter.id, 2).find((run) => run.status !== 'running')
+    return last?.retryAt?.getTime() ?? 0
+  }
+
   /** The first scheduled time after the given one, but later and later after failures in a row. */
   function next(state, after) {
     const wait = Math.min(FIRST_WAIT * 2 ** state.failures, LONGEST_WAIT)
-    const from = state.failures ? Math.max(after, state.failedAt + wait - 1) : after // -1: at its end is fine
+    const from = Math.max(after, state.pausedUntil - 1, state.failures ? state.failedAt + wait - 1 : 0) // -1: at its end is fine
     return state.cron?.nextRun(new Date(from))?.getTime() ?? null
   }
 
   function plan(state) {
+    state.pausedUntil = pauseOf(state)
     state.due = next(state, now())
   }
 
@@ -137,7 +144,7 @@ export function createScheduler({ adapters, store, log, start, notify, maxAtOnce
           state.failures = 0
           changed = true
         }
-        if (changed) plan(state)
+        if (changed || pauseOf(state) !== state.pausedUntil) plan(state)
         if (!state.line) unqueue(state)
         if (state.due === null || state.due > now()) continue
         plan(state)

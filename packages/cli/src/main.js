@@ -158,7 +158,7 @@ async function runImport({ adapter, store, correl8, connections, log, values, si
     if (values.verbose) {
       out(`${adapter.title}: ${result.status}, ${result.indexed} documents, ${result.windows} periods${result.more ? ', more on the next run' : ''}`)
     }
-  } while (values.all && result.more && result.windows && !signal?.aborted)
+  } while (values.all && result.more && result.windows && !result.busy && !signal?.aborted)
   if (result.status === 'ok') return EXIT.ok
   return result.errors.some(({ error }) => error instanceof SettingsError) ? EXIT.usage : EXIT.failed
 }
