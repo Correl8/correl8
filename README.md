@@ -74,6 +74,45 @@ npx correl8 --help
 
 The web interface is made for a proxy with https in front of it, such as Apache or nginx.
 
+### Importing files from another computer
+
+An adapter that reads files, such as `op`, can run on the computer where the files are and store the data in
+the Elasticsearch of your server. This is safe for an adapter that
+
+- reads only files, and needs no sign-in
+- has no `window` and keeps no `ctx.state`, so there is no cursor to share
+- takes the `id` of each event from the data, so that importing a row again replaces it.
+
+Run the others only on the server. Their sign-ins, cursors and locks are in its settings file, which the other
+computer doesn't see. Don't copy that file: where a service gives a new refresh token each time, one copy
+would break the sign-in of the other.
+
+1. Check out the commit that the server runs, and `npm ci`. A run creates missing indices and adds new fields.
+2. Open a tunnel, if Elasticsearch listens only on the server itself:
+
+   ```sh
+   ssh -N -L 9201:127.0.0.1:9200 server.example.com
+   ```
+
+3. Make an `.env` with its own `CORREL8_SECRET` and `CORREL8_DB`, but the `CORREL8_BASE` and `TZ` of the server.
+   With another base the data would go to new indices.
+
+   ```sh
+   ELASTIC_NODE=https://localhost:9201     # http, if the server has no https
+   ELASTIC_CA=/path/to/http_ca.crt         # a copy of the server's, for https
+   ```
+
+   Add the user name and password too.
+4. Set the folders, with full paths outside this repository, and run:
+
+   ```sh
+   npx correl8 settings op --set inputDir=/path/to/in --set outputDir=/path/to/out
+   npx correl8 run op --verbose
+   ```
+
+The run is in the history of this computer only, not in the web interface of the server. Never give the
+address of the tunnel to the tests as `CORREL8_TEST_ELASTIC`: they write to it.
+
 ## What is stored where
 
 - Your data is in Elasticsearch, in indices named `<CORREL8_BASE>-<name>`, with
