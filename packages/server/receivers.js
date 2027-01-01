@@ -30,6 +30,15 @@ function discardBody(req) {
   })
 }
 
+/**
+ * Refuses a request, but only after reading what is sent: a proxy that can't pass on the whole body
+ * tells the sender 502 instead of our answer.
+ */
+async function refuse(req, res, status, error) {
+  if (await discardBody(req)) return res.status(status).json({ error })
+  res.status(413).set('Connection', 'close').json({ error: 'This is too large' })
+}
+
 export function createReceivers({ adapters, store, correl8, connections, log, hosts = {} }) {
   const receivers = new Map([...adapters.values()]
     .filter((adapter) => adapter.kind === 'receiver')
@@ -37,12 +46,10 @@ export function createReceivers({ adapters, store, correl8, connections, log, ho
   const idByHost = new Map(Object.entries(hosts).map(([host, id]) => [host.toLowerCase(), id]))
 
   // createReceiver checks the token too, but only after the body has been read. Strangers must not
-  // be able to fill the memory with 50 MB at a time. What they send is still read, but not kept:
-  // a proxy that can't pass on the whole body tells the sender 502 instead of our answer.
-  async function checkToken(req, res, next) {
+  // be able to fill the memory with 50 MB at a time.
+  function checkToken(req, res, next) {
     if (hasToken(req, store.settings(req.receiver.adapter.id).token)) return next()
-    if (!await discardBody(req)) return res.status(413).set('Connection', 'close').json({ error: 'This is too large' })
-    res.status(401).json({ error: 'Wrong or missing token' })
+    return refuse(req, res, 401, 'Wrong or missing token')
   }
 
   async function handle(req, res) {
@@ -73,7 +80,7 @@ export function createReceivers({ adapters, store, correl8, connections, log, ho
   router.post('/receive/:id', (req, res, next) => {
     req.receiver = receivers.get(req.params.id)
     if (req.receiver) return next()
-    res.status(404).json({ error: 'There is no such receiver' })
+    return refuse(req, res, 404, 'There is no such receiver')
   }, ...steps)
   router.post('/', (req, res, next) => {
     req.receiver = receivers.get(idByHost.get(req.hostname?.toLowerCase()))

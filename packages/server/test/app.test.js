@@ -126,8 +126,8 @@ test('receivers take more than the API, but only with a token', async (t) => {
 })
 
 /** A request whose body the test sends piece by piece. */
-function openRequest(t, world, headers) {
-  const outgoing = http.request({ host: '127.0.0.1', port: world.port, method: 'POST', path: '/receive/phone', agent: false, headers })
+function openRequest(t, world, headers, path = '/receive/phone') {
+  const outgoing = http.request({ host: '127.0.0.1', port: world.port, method: 'POST', path, agent: false, headers })
   t.after(() => outgoing.destroy())
   const answer = new Promise((resolve, reject) => {
     outgoing.on('error', reject)
@@ -156,6 +156,24 @@ test('a refused sender gets its answer only after the whole body has been read',
   assert.ok(!world.elastic.stores.get('test-demo')?.docs.size)
   const right = { body: { id: 'after', time: '2026-06-15T08:00:00Z' }, headers: { authorization: `Bearer ${SECRETS.token}` } }
   assert.equal((await world.request('POST', '/receive/phone', right)).status, 200)
+})
+
+test('a receiver that does not exist is refused in the same way', async (t) => {
+  const world = await createWorld(t)
+  const half = Buffer.alloc(2e6, 'x')
+  const { outgoing, answer } = openRequest(t, world, { 'content-length': 2 * half.length }, '/receive/nothing')
+  outgoing.write(half)
+  assert.equal(await Promise.race([answer, sleep(100, 'waiting')]), 'waiting')
+  outgoing.end(half)
+  const { status, body } = await answer
+  assert.equal(status, 404)
+  assert.deepEqual(body, { error: 'There is no such receiver' })
+
+  const large = openRequest(t, world, { 'content-length': 50 * 1024 * 1024 + 1 }, '/receive/nothing')
+  large.outgoing.flushHeaders()
+  const cut = await large.answer
+  assert.equal(cut.status, 413)
+  assert.equal(cut.headers.connection, 'close')
 })
 
 test('a refused sender that sends too much is cut off', async (t) => {
