@@ -2,7 +2,7 @@
 import express from 'express'
 import { createReceiver, hasToken, SettingsError } from 'correl8'
 
-const BODY_LIMIT = '50mb' // a phone sends everything at once after a long time without a network
+const BODY_LIMIT = 50 * 1024 * 1024 // a phone sends everything at once after a long time without a network
 
 /** "host=id,host2=id2" as {host: id}. Throws if it can't be right: a typo would lose data unnoticed. */
 export function parseReceiverHosts(text = '', adapters) {
@@ -16,6 +16,20 @@ export function parseReceiverHosts(text = '', adapters) {
   return hosts
 }
 
+/** Reads what is sent without keeping it. False as soon as it turns out to be more than the limit. */
+function discardBody(req) {
+  if (Number(req.headers['content-length']) > BODY_LIMIT) return false
+  return new Promise((resolve) => {
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > BODY_LIMIT) resolve(false)
+    })
+    req.on('end', () => resolve(true))
+    req.on('close', () => resolve(true)) // the sender went away: nobody hears the answer
+  })
+}
+
 export function createReceivers({ adapters, store, correl8, connections, log, hosts = {} }) {
   const receivers = new Map([...adapters.values()]
     .filter((adapter) => adapter.kind === 'receiver')
@@ -23,9 +37,11 @@ export function createReceivers({ adapters, store, correl8, connections, log, ho
   const idByHost = new Map(Object.entries(hosts).map(([host, id]) => [host.toLowerCase(), id]))
 
   // createReceiver checks the token too, but only after the body has been read. Strangers must not
-  // be able to fill the memory with 50 MB at a time.
-  function checkToken(req, res, next) {
+  // be able to fill the memory with 50 MB at a time. What they send is still read, but not kept:
+  // a proxy that can't pass on the whole body tells the sender 502 instead of our answer.
+  async function checkToken(req, res, next) {
     if (hasToken(req, store.settings(req.receiver.adapter.id).token)) return next()
+    if (!await discardBody(req)) return res.status(413).set('Connection', 'close').json({ error: 'This is too large' })
     res.status(401).json({ error: 'Wrong or missing token' })
   }
 

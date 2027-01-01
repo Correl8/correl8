@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { parseReceiverHosts } from '../receivers.js'
 import { createAdapters, createWorld, SECRETS } from './helpers.js'
 
@@ -119,8 +121,60 @@ test('receivers take more than the API, but only with a token', async (t) => {
   world.fillIn()
   const body = { id: 'big', time: '2026-06-15T08:00:00Z', filler: 'x'.repeat(2e6) }
   assert.equal((await world.request('POST', '/receive/phone', { body, headers: { authorization: `Bearer ${SECRETS.token}` } })).status, 200)
-  // A broken body is noticed only if it is read, so this shows that it isn't
+  // A broken body is noticed only if it is parsed, so this shows that it isn't
   assert.equal((await world.request('POST', '/receive/phone', { raw: '{', headers: { authorization: 'Bearer wrong' } })).status, 401)
+})
+
+/** A request whose body the test sends piece by piece. */
+function openRequest(t, world, headers) {
+  const outgoing = http.request({ host: '127.0.0.1', port: world.port, method: 'POST', path: '/receive/phone', agent: false, headers })
+  t.after(() => outgoing.destroy())
+  const answer = new Promise((resolve, reject) => {
+    outgoing.on('error', reject)
+    outgoing.on('response', async (response) => {
+      const text = Buffer.concat(await response.toArray()).toString()
+      resolve({ status: response.statusCode, headers: response.headers, body: JSON.parse(text) })
+    })
+  })
+  answer.catch(() => {}) // a test that fails earlier doesn't wait for it
+  return { outgoing, answer }
+}
+
+test('a refused sender gets its answer only after the whole body has been read', async (t) => {
+  const world = await createWorld(t)
+  world.fillIn()
+  const half = Buffer.alloc(2e6, 'x')
+  for (const length of [{ 'content-length': 2 * half.length }, { 'transfer-encoding': 'chunked' }]) {
+    const { outgoing, answer } = openRequest(t, world, { authorization: 'Bearer wrong', ...length })
+    outgoing.write(half)
+    assert.equal(await Promise.race([answer, sleep(100, 'waiting')]), 'waiting')
+    outgoing.end(half)
+    const { status, body } = await answer
+    assert.equal(status, 401)
+    assert.deepEqual(body, { error: 'Wrong or missing token' })
+  }
+  assert.ok(!world.elastic.stores.get('test-demo')?.docs.size)
+  const right = { body: { id: 'after', time: '2026-06-15T08:00:00Z' }, headers: { authorization: `Bearer ${SECRETS.token}` } }
+  assert.equal((await world.request('POST', '/receive/phone', right)).status, 200)
+})
+
+test('a refused sender that sends too much is cut off', async (t) => {
+  const world = await createWorld(t)
+  world.fillIn()
+  const limit = 50 * 1024 * 1024
+  const announced = openRequest(t, world, { authorization: 'Bearer wrong', 'content-length': limit + 1 })
+  announced.outgoing.flushHeaders()
+  const streamed = openRequest(t, world, { authorization: 'Bearer wrong', 'transfer-encoding': 'chunked' })
+  streamed.outgoing.write(Buffer.alloc(limit + 1)) // and no end: the answer doesn't wait for it
+  for (const { answer } of [announced, streamed]) {
+    const { status, headers, body } = await answer
+    assert.equal(status, 413)
+    assert.equal(headers.connection, 'close')
+    assert.deepEqual(body, { error: 'This is too large' })
+  }
+  const most = openRequest(t, world, { authorization: 'Bearer wrong', 'transfer-encoding': 'chunked' })
+  most.outgoing.end(Buffer.alloc(limit))
+  assert.equal((await most.answer).status, 401)
 })
 
 test('CORREL8_RECEIVER_HOSTS', () => {

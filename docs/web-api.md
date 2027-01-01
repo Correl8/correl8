@@ -65,4 +65,6 @@ A run is `running`, `ok`, `partial` (something was stored, something failed) or 
 ## Receivers
 
 `POST /receive/:id` takes what a device sends. No session: the token is checked instead.
+Without the right token: `401`, after the body has been read and thrown away, so that a proxy can pass
+the answer on. If the body is over 50 MB: `413`, and the connection is closed.
 `CORREL8_RECEIVER_HOSTS=overland.example.com=overland` makes `POST /` on that host mean the same.
