@@ -8,3 +8,6 @@ npm-debug.log
 client_secret.json
 Takeout/
 .claude/
+/source-data/
+/certs/
+.DS_Store
