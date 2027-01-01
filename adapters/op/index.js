@@ -11,18 +11,37 @@ import dayjs from 'dayjs'
 const INDEX = 'op-transaction'
 const DATE = /^\d{4}-\d\d-\d\d$/
 
-/** Rows of cells. A quoted cell may contain semicolons, line breaks and doubled quotes. Empty rows are left out. */
+/**
+ * Rows of cells. A quoted cell may contain semicolons, line breaks and doubled quotes. Empty rows are left out.
+ *
+ * The bank doesn't double the quotes inside a text: "TOM"S CAFE". A cell that isn't right otherwise ends at the
+ * first quote on the line that has a semicolon or the end of the line after it. That could hide a missing quote
+ * by joining two cells, so all rows must have as many columns as the first.
+ */
 export function parseCsv(text) {
-  const cell = /[^\S\r\n]*(?:"([^"]*(?:""[^"]*)*)"[^\S\r\n]*|(?![^\S\r\n]*")([^;\r\n]*))(;|\r\n|\n|\r|$)/y
-  const rows = [[]]
+  const cell = /[^\S\r\n]*(?:"([^"]*(?:""[^"]*)*)"[^\S\r\n]*|"([^\r\n]*?)"[^\S\r\n]*|(?![^\S\r\n]*")([^;\r\n]*))(;|\r\n|\n|\r|$)/y
+  const fail = (position, message) => {
+    throw new Error(`line ${text.slice(0, position).split(/\r\n|\n|\r/).length}: ${message}`)
+  }
+  const rows = []
+  let row = []
+  let rowStart = 0
   for (;;) {
     const position = cell.lastIndex
     const match = cell.exec(text)
-    if (!match) throw new Error(`line ${text.slice(0, position).split(/\r\n|\n|\r/).length}: a quotation mark is in the wrong place or missing`)
-    const [, quoted, plain, end] = match
-    rows.at(-1).push(quoted?.replaceAll('""', '"') ?? plain.trim())
-    if (end === '') return rows.filter((row) => row.some(Boolean))
-    if (end !== ';') rows.push([])
+    if (!match) fail(position, 'a quotation mark is in the wrong place or missing')
+    const [, quoted, loose, plain, end] = match
+    row.push(quoted?.replaceAll('""', '"') ?? loose ?? plain.trim())
+    if (end === ';') continue
+    if (row.some(Boolean)) {
+      if (rows.length && row.length !== rows[0].length) {
+        fail(rowStart, `${row.length} columns, but the first row has ${rows[0].length}. Is a quotation mark missing?`)
+      }
+      rows.push(row)
+    }
+    if (end === '') return rows
+    row = []
+    rowStart = cell.lastIndex
   }
 }
 

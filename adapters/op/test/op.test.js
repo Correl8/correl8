@@ -49,11 +49,38 @@ test('a row becomes a transaction on its value date, and the file is moved', asy
 })
 
 test('CSV: quotes, spaces, empty lines, and a last line without a line break', () => {
-  assert.deepEqual(parseCsv('a;"b;\r\n""c""" ; d \r\n\r\n;;\n"";2;\n3;4'), [['a', 'b;\r\n"c"', 'd'], ['', '2', ''], ['3', '4']])
+  assert.deepEqual(parseCsv('a;"b;\r\n""c""" ; d \r\n\r\n;;\n"";2;\n3;4;5'), [['a', 'b;\r\n"c"', 'd'], ['', '2', ''], ['3', '4', '5']])
   assert.deepEqual(parseCsv('5" putki;x'), [['5" putki', 'x']])
   assert.deepEqual(parseCsv(''), [])
   assert.throws(() => parseCsv('a;b\nc;"d\n'), /line 2: a quotation mark/)
   assert.throws(() => parseCsv('a;"b"c;d'), /line 1: a quotation mark/)
+})
+
+test('CSV: quotes that the bank didn\'t double are part of the text', () => {
+  for (const [cell, text] of [
+    ['"TOM"S CAFE"', 'TOM"S CAFE'],
+    ['"Kauppa "Sininen" Oy"', 'Kauppa "Sininen" Oy'],
+    ['"Kauppa "Sininen""', 'Kauppa "Sininen"'],
+    ['""Sininen" Oy"', '"Sininen" Oy'],
+    ['"Putki 5""', 'Putki 5"'],
+    ['"Putki ""5"""', 'Putki "5"'], // doubled, as they should be
+  ]) {
+    assert.deepEqual(parseCsv(`"a";"b";"c"\r\n"1";${cell};""\r\n"2";"";${cell}`), [['a', 'b', 'c'], ['1', text, ''], ['2', '', text]], cell)
+  }
+})
+
+test('CSV: a missing quote doesn\'t join cells or rows unnoticed', () => {
+  assert.throws(() => parseCsv('"a";"b";"c"\n"1";"2;"3"\n'), /line 2: 2 columns, but the first row has 3/)
+  assert.throws(() => parseCsv('"a";"b";"c"\n"1";"2";"3\n"4";"5";"6"\n'), /line 2: a quotation mark/)
+  assert.throws(() => parseCsv('"a";"b";"c"\n"1";"2";"3"\n"4";"x";y";"6"\n'), /line 3: 4 columns/)
+})
+
+test('a transaction with a quote in the name of the shop is stored', async () => {
+  put('a.csv', file(row({ party: 'TOM"S CAFE' }), row({ archive: 'x' })))
+  const result = await run()
+  assert.equal(result.status, 'ok')
+  assert.deepEqual(stored(result).map((doc) => doc.transaction.payer_or_payee).sort(), ['Keksitty Kauppa Oy', 'TOM"S CAFE'])
+  assert.deepEqual(moved(), ['a.csv'])
 })
 
 test('exports that overlap store each transaction once, whatever the files are called', async () => {
@@ -96,7 +123,7 @@ test('a file that can\'t be read stays and is reported, after the others are sto
   assert.match(message, /5 of 6 files failed/)
   assert.match(message, /a-date\.csv: transaction 2: a date must look like/)
   assert.match(message, /b-amount\.csv: transaction 1: the amount is not a number/)
-  assert.match(message, /c-short\.csv: transaction 1: only 3 columns/)
+  assert.match(message, /c-short\.csv: line 2: 3 columns, but the first row has 11/)
   assert.equal(stored(result).length, 1)
   assert.deepEqual(moved(), ['f-good.csv'])
   assert.equal(waiting().length, 6)
